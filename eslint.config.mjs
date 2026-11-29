@@ -26,7 +26,16 @@ export default defineConfig([
       // Top-level tools are entry points with a shebang; the rule requires one there.
       'n/hashbang': [
         'error',
-        { additionalExecutables: ['tools/*.mjs', 'tests/skills/run.mjs', '.githooks/commit-msg'] },
+        {
+          additionalExecutables: [
+            'tools/*.mjs',
+            'tests/skills/run.mjs',
+            '.githooks/commit-msg',
+            'devops/scripts/lints/cli.mjs',
+            'devops/scripts/lint.mjs',
+            'devops/scripts/check.mjs',
+          ],
+        },
       ],
     },
   },

@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { git, gitPaths } from './git.mjs';
+import { repeatedMember } from './json-members.mjs';
 import { canonical, canonicalLocation, isWithin, LOCAL_DIRECTORY, pathFor } from './paths.mjs';
 
 // Resolve only the direct dependency under this guard. Errors while loading
@@ -751,8 +752,8 @@ function readQualityConfig(file) {
   const decoded = decodeJson(bytes);
   if (decoded.error) return { error: decoded.error };
   const { data, text } = decoded;
-  const duplicate = duplicateMember(text);
-  if (duplicate) return { error: `invalid structure: ${memberLocation(duplicate)} is a duplicate member` };
+  const repeated = repeatedMember(text);
+  if (repeated) return { error: `invalid structure: ${memberLocation(repeated.path)} is a duplicate member` };
   if (!validateQualityConfig(data)) {
     const [error] = validateQualityConfig.errors;
     const steps = error.instancePath
@@ -782,46 +783,6 @@ function memberLocation(steps) {
         : `${index ? '.' : ''}${CONFIG_MEMBERS.has(step) ? step : '(unknown member)'}`,
     )
     .join('');
-}
-
-/**
- * The location of the first repeated member name in valid JSON text, as
- * decoded steps ending with that name, or null. Names compare decoded, so
- * `"path"` and `"\u0070ath"` are one member. JSON.parse keeps only the last
- * of repeated members, so this reads the text itself.
- */
-function duplicateMember(text) {
-  const stack = [];
-  let expectName = false;
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (char === '"') {
-      let end = index + 1;
-      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
-      if (expectName) {
-        const frame = stack.at(-1);
-        const name = JSON.parse(text.slice(index, end + 1));
-        if (frame.names.has(name)) return [...stack.slice(0, -1).map((outer) => outer.step), name];
-        frame.names.add(name);
-        frame.step = name;
-        expectName = false;
-      }
-      index = end;
-    } else if (char === '{') {
-      stack.push({ names: new Set(), step: null });
-      expectName = true;
-    } else if (char === '[') {
-      stack.push({ names: null, step: 0 });
-    } else if (char === '}' || char === ']') {
-      stack.pop();
-      expectName = false;
-    } else if (char === ',') {
-      const frame = stack.at(-1);
-      if (frame.names) expectName = true;
-      else frame.step += 1;
-    }
-  }
-  return null;
 }
 
 /**

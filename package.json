@@ -16,7 +16,8 @@
   "scripts": {
     "lint": "node tools/lint.mjs",
     "verify": "node tools/verify.mjs",
-    "test": "node tools/lint.mjs && node --test"
+    "test": "node devops/scripts/lint.mjs",
+    "evidence": "node devops/scripts/evidence.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -24,7 +25,10 @@
     "eslint-config-prettier": "10.1.8",
     "eslint-plugin-n": "18.5.0",
     "eslint-plugin-prettier": "5.5.7",
-    "prettier": "3.9.10"
+    "mdast-util-from-markdown": "2.1.0",
+    "prettier": "3.9.10",
+    "toml-eslint-parser": "1.0.3",
+    "typescript": "6.0.3"
   },
   "overrides": {
     "minimatch": "11.0.4"

@@ -21,10 +21,13 @@ env.GIT_CONFIG_NOSYSTEM = '1';
 
 test('a relocated copy without .git or root node_modules runs YAML and Ajv operations', () => {
   const copy = path.join(scratch, 'installed');
+  // The ignored local workflow directory is operator state, not package
+  // contents, and may hold read-only records the fixture could not remove.
   fs.cpSync(packageRoot, copy, {
     recursive: true,
     filter: (source) =>
-      !['.git', 'node_modules'].includes(path.basename(source)) || path.dirname(source) !== packageRoot,
+      !['.git', 'node_modules', '.peer-skills-and-workflows'].includes(path.basename(source)) ||
+      path.dirname(source) !== packageRoot,
   });
   const target = path.join(scratch, 'target');
   fs.mkdirSync(target);

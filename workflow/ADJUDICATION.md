@@ -18,6 +18,10 @@ useful, retaining what it relies on
 ([RECORDS.md](RECORDS.md#supporting-evidence)). An adjudicator that needs an
 input investigated asks the PC, which launches the investigator.
 
+Before recommending a remedy, read and apply [Judgment](PROCESS.md#judgment):
+compare how the options satisfy the intended contract before comparing effort
+or patch size.
+
 For each finding an assessment establishes expected and observed behavior from
 the candidate itself, the applicable obligations and whether they actually
 apply, the consequence and its severity on the canonical
@@ -179,6 +183,10 @@ specifications, quality selection and extensions, accepted decisions (ADRs when
 present) and the plan and phase, read from the candidate, and the applicable
 local preferences in the wave's binding snapshot. A source counts only as far
 as it actually applies; selecting confers no new authority on it or on the PC.
+
+Before choosing among the offered remedies, read and apply
+[Judgment](PROCESS.md#judgment): compare contract satisfaction before effort or
+patch size.
 
 The PC records its reason, citing the sources that decide the choice. Which
 adjudicator or engine held an option, convenience and the PC's own preference

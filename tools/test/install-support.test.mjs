@@ -220,13 +220,17 @@ test('installed command works outside the source repository and stays inert for 
 });
 
 test('user hook destinations follow native platform rules and explicit config homes', () => {
+  // external-ref: the fixture names a synthetic home path to test platform-specific path handling
   assert.deepEqual(supportHookScopes({ platform: 'win32', home: 'C:\\Users\\Ada', env: {} }), [
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     { engine: 'codex', file: 'C:\\Users\\Ada\\.codex\\hooks.json' },
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     { engine: 'claude', file: 'C:\\Users\\Ada\\.claude\\settings.json' },
   ]);
   assert.deepEqual(
     supportHookScopes({
       platform: 'linux',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
       home: '/home/a',
       env: { CODEX_HOME: '/cfg/codex', CLAUDE_CONFIG_DIR: '/cfg/claude' },
     }),
@@ -236,6 +240,7 @@ test('user hook destinations follow native platform rules and explicit config ho
     ],
   );
   assert.throws(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     () => supportHookScopes({ platform: 'linux', home: '/home/a', env: { CODEX_HOME: 'relative' } }),
     /must be absolute/,
   );

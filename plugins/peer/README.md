@@ -170,6 +170,12 @@ outside it. [Records](workflow/RECORDS.md) owns their layout and lifetime.
 
 Changes here follow the profiles selected in
 [.quality/config.json](.quality/config.json), including inherited obligations.
+Authored JavaScript and TypeScript also follow the repository's
+[code-placement requirements](docs/qualities/code-placement.md).
+Object collaborations also follow the
+[object-design requirements](docs/qualities/object-design.md).
+Verification automation also follows the
+[repository automation requirements](docs/qualities/repo-automation.md).
 Work that creates, changes or evaluates skills or their effective behavior also
 uses the [local skill rubrics](docs/qualities/README.md), including applicable
 behavioral proof under [AW-SK-EV4](docs/qualities/skill-evidence.md#aw-sk-ev4).
@@ -208,8 +214,9 @@ installations continue to use the authoring checkout.
 ## Verify
 
 Contributor verification requires Node.js `^22.13 || >=24`, declared as the
-root `devEngines`; CI uses Node 24. Installed plugin and linked runtime tools
-keep their Node.js 22 minimum and need no authoring dependency install. The
+root `devEngines`, and Git 2.31 or later, which evidence capture needs for
+`--path-format=absolute`; CI uses Node 24. Installed plugin and linked runtime
+tools keep their Node.js 22 minimum and need no authoring dependency install. The
 authoring toolchain is the root package's locked development dependencies.
 A new Orca worktree installs it automatically; otherwise install it once per
 checkout, and again when `package-lock.json` changes:
@@ -224,6 +231,7 @@ commands below.
 
 ```sh
 node tools/verify.mjs                   # complete local gate
+node devops/scripts/lint.mjs --only=<check>
 node tools/lint.mjs                     # authored JavaScript and formatting
 node tools/validate.mjs                 # skill metadata
 node tools/generate-writing-references.mjs --check
@@ -231,15 +239,22 @@ node tools/generate-plugin.mjs --check   # generated payload membership, bytes a
 node tools/generate-vendor.mjs --check  # needs npm and registry access or --cache
 ```
 
-The complete gate runs lint first, then metadata, generated writing references,
-vendored dependencies, native plugin declarations, payload lint coverage and
-parity, package links and all offline tests. Missing authoring tools fail with
-the install command; verification never installs them. Runtime references must
-also resolve inside the installed payload. The gate does not require personal
-skill installation.
+The complete gate runs every check in the one [check suite](docs/guidance/check-suites.md):
+lint, metadata, generated writing references, vendored dependencies, native
+plugin declarations, payload lint coverage and parity, package links, the
+[house lints](docs/guidance/house-lints.md) and all offline tests. A failing
+check does not stop the others, so one run reports every independent failure.
+Missing authoring tools fail with the install command, and only the checks that
+need them are reported as not run; verification never installs them. Runtime
+references must also resolve inside the installed payload. The gate does not
+require personal skill installation.
 `install.mjs check [<set>]` additionally checks personal links and hook definitions.
 The [behavioral suites](tests/skills/README.md) document paid model runs started
 separately; offline checks do not establish model behavior.
+To record the complete gate for a staged candidate so reviewers can validate
+the result instead of rerunning it, run `node devops/scripts/evidence.mjs capture`;
+[evidence records](docs/guidance/evidence-records.md) describes selecting and
+validating the record.
 
 Lint selects tracked and unignored authored `.js`, `.mjs` and `.cjs` files plus
 `.githooks/commit-msg`. It excludes every `node_modules` directory and the

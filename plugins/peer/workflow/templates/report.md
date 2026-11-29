@@ -2,7 +2,7 @@
 
 **Status: <wave> complete; <stopped at the operator gate, or proceeding within an explicit recorded authorization, with its OG ID and scope>. <Stop boundary and any human dispositions still required.>**
 
-Operator entry: [run-root report.md](<relative path from this file to the run root's report.md>)
+Operator entry: [run-root report.md](<relative path from this file to the run root's report.md>) <!-- external-ref: template destination; replace it with a record-local path and remove this comment when filling the template. -->
 opens the current report; this file is `<run-root-relative path of this report or revision>`.
 Published reports are never edited; a later revision becomes current instead.
 
@@ -13,7 +13,7 @@ operator is asked to decide.>
 
 - Candidate: base `<commit>`, tree `<tree>`, <commit or staged form>; previous candidate `<tree or none>`.
 - Workflow instructions loaded: <the PC's revision; each worker's, noting any difference>.
-- Binding snapshot: [control/binding/<NNN>](<relative path>); sources <current | changed: paths and affected coverage>.
+- Binding snapshot: [control/binding/<NNN>](<relative path>); sources <current | changed: paths and affected coverage>. <!-- external-ref: template destination; replace it with a record-local path and remove this comment when filling the template. -->
 - Round <r>. Seats:
 
   | Seat | Engine / model / effort (effective) | Set | Result |
@@ -49,7 +49,7 @@ complete briefs below. Write "None" when there are no automatic pairs.>
 
 **Finding summary.** <The issue in a few sentences.>
 
-**Underlying findings.** [<seat> <local ID>](<relative link to source finding>) (<set and severity as reported>); …
+**Underlying findings.** [<seat> <local ID>](<relative link to source finding>) (<set and severity as reported>); … <!-- external-ref: template destination; replace it with a record-local path and remove this comment when filling the template. -->
 
 **Recommendation.** <The recommended result. When the PC selected it, by swap
 or by reducing a hedge under ADJUDICATION.md (PC selection), label it the PC's

@@ -80,3 +80,25 @@ test('pull requests changing any module the security command loads run the revie
   const uncovered = closure.filter((file) => !paths.some((pattern) => matchesFilter(file, pattern)));
   assert.deepEqual(uncovered, [], 'every loaded module is a security workflow trigger');
 });
+
+test('the collector workflow keeps its three operating systems, both Node versions and its collector test files', () => {
+  const job = workflow('evidence-collector.yml').jobs.collector;
+  assert.deepEqual(job.strategy.matrix.os, ['ubuntu-latest', 'macos-latest', 'windows-latest']);
+  assert.deepEqual(job.strategy.matrix.node, ['22', '24']);
+  const command = job.steps.map((step) => step.run?.trim()).find((run) => run?.startsWith('node --test'));
+  assert.ok(command, 'a step runs the collector tests with node --test');
+  const files = command
+    .split(/\s+/u)
+    .slice(2)
+    .map((file) => file.replaceAll('"', ''));
+  assert.deepEqual(files, [
+    'devops/scripts/runner.test.mjs',
+    'devops/scripts/evidence.test.mjs',
+    'devops/scripts/lint.test.mjs',
+    'devops/scripts/test-spawn.test.mjs',
+    'devops/scripts/lints/test-modules.test.mjs',
+    'devops/scripts/evidence/**/*.test.mjs',
+  ]);
+  for (const file of files.filter((name) => !name.includes('*')))
+    assert.ok(fs.existsSync(path.join(root, file)), `${file} exists`);
+});

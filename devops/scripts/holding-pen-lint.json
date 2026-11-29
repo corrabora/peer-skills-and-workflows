@@ -1,0 +1,12 @@
+{
+  "exclude": [
+    {
+      "glob": "tools/vendor/**",
+      "reason": "Vendored third-party dependencies are verified against their lockfile and manifest rather than edited as authored source."
+    },
+    {
+      "glob": "plugins/peer/**",
+      "reason": "Generated plugin copies are verified against their maintained sources by the payload parity check."
+    }
+  ]
+}

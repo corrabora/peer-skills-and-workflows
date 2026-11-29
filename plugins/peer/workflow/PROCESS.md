@@ -206,8 +206,21 @@ the ledger through the PC, like other direct guidance
 
 The PC, adjudicators and reviewers reason from verified facts, the target's
 guidance and quality obligations (including whether a clause actually applies),
-and the plan and phase objectives. An easier or faster remedy is not a reason by
-itself. Neither is maximal machinery for a product the plan does not describe.
+and the plan and phase objectives. Establish the intended contract and its
+correctness obligations before comparing remedies. Recommend the simplest
+approach that fully satisfies those obligations over the admitted inputs and
+addresses the cause of the demonstrated failure.
+
+A smaller patch, lower effort, faster completion or preservation of current
+machinery cannot justify leaving a known correctness failure or turning an
+incidental implementation limit into a product restriction. Compare effort and
+complexity among remedies that satisfy the obligations, respecting explicit
+resource budgets and scope constraints. When the sound remedy needs a scope,
+design or contract decision, recommend it with its evidence and trade-offs and
+identify the operator decision needed; do not substitute an easier workaround
+to avoid that decision. Maximal machinery for an unrequested product is not a
+principled remedy either.
+
 Severity follows consequence at the current target, not how many reviewers or
 engines agree, on the canonical [severity scale](REVIEW.md#severity-scale),
 whatever the binding's finding format: a failed in-scope clause is never

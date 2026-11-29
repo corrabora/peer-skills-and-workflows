@@ -41,7 +41,9 @@ test('path-like tokens are recognized conservatively: a slash with a file extens
   assert.equal(pathToken('`docs/new-kiln-notice.md`,'), 'docs/new-kiln-notice.md');
   assert.equal(pathToken('docs/handbook.md#collecting-fired-work).'), 'docs/handbook.md', 'a link anchor is dropped');
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     pathToken('/Users/x/Application%20Support/run/workspace/docs/a.md).'),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     '/Users/x/Application Support/run/workspace/docs/a.md',
     'percent-encoding is decoded',
   );

@@ -101,6 +101,9 @@ the report can link it, and report each assigned topic as `clean` or
   `note`; an observation outside the reviewer's assigned sets is filed as
   `note`, never dropped.
 
+Before recommending a remedy, read and apply [Judgment](PROCESS.md#judgment):
+compare contract satisfaction before effort or patch size.
+
 The severity scale and the handling of `note`, proof and coverage below govern
 under every binding. A binding's format may add fields to a finding, but it
 never replaces the five grades, their definitions and order, or that handling.
