@@ -1,7 +1,9 @@
 # Plan: user defaults for workflow participants
 
 Status: the operator accepted the architectural proposal on 2026-11-13 and
-requested this plan and a detailed first phase. Implementation has not started;
+requested this plan and a detailed first phase; on 2026-11-29 the operator
+amended `peer-companions` to accept open host engine keys and ask rather than
+guess for unmapped non-legacy engines. Implementation has not started;
 this planning task supplies no implementation, commit or publication release.
 The first phase is specified in [01-native-user-configuration-foundation.md](01-native-user-configuration-foundation.md). Later phases are scoped
 below and need refinement before execution.
@@ -59,8 +61,10 @@ not promised by this selection mechanism.
 The user file requires `version: 1` and accepts the existing `profiles`, `roles`
 and `review-seats` sections, plus `peer-companions`. A worker profile is a complete
 `agent`, `model`, `effort` tuple. It is distinct from a quality profile or a launch
-profile. `peer-companions` maps host engines `codex` and `claude` to worker profile
-names; same-engine companions are permitted.
+profile. `peer-companions` maps host engine identifiers (such as `codex`, `claude`,
+`antigravity`, `copilot` or `opencode`) to worker profile names using the existing
+identifier grammar; same-engine companions are permitted. Open host keys match
+`profiles.<name>.agent` so new engines can use user defaults without schema churn.
 
 For plan roles and review seats, merge lowest priority first:
 
@@ -79,10 +83,13 @@ without a checkout. The user-only mapping has no repository or plan override
 section; explicit participant instructions remain highest priority.
 
 Apply companion settings to peer review, decision making, implementation and
-paired responsible parties. An absent mapping preserves the existing dynamic
-selection rule. Explicit engine, model and effort choices override their
-respective fields. Changing engine requires resolving a compatible model and
-validating effort, without silently substituting a requested setting.
+paired responsible parties. When `peer-companions` has no entry for the host
+engine, `codex` and `claude` preserve the existing opposite-engine dynamic rule;
+any other unmapped host engine (such as `antigravity`) asks the operator rather
+than guessing a companion. Explicit engine, model and effort choices override
+their respective fields. Changing engine requires resolving a compatible model
+and validating effort, without silently substituting a requested setting; a
+missing or mismatched setting goes to the operator.
 
 Settings select participants already requested by the task. Existing rules own
 whether pairing occurs, role counts, review rotation, accounts, permissions and
@@ -150,9 +157,13 @@ protocol rather than maintaining separate configuration rules.
 4. Native Linux, macOS and Windows process results demonstrate locations, path
    handling, precedence, failures and continuation for the exact delivered
    candidates. Injected-platform unit tests alone do not establish this outcome.
-5. Representative executions on both engines establish the changed coordinator
-   handoff and peer behavior, including relevant boundaries, under
-   [AW-SK-EV4](../../qualities/skill-evidence.md#aw-sk-ev4). Deterministic tool
+5. Representative executions on the plan's baseline engines (`claude` and
+   `codex`) establish the changed coordinator handoff and peer behavior,
+   including relevant boundaries, under
+   [AW-SK-EV4](../../qualities/skill-evidence.md#aw-sk-ev4). Live Antigravity
+   execution proof is owned by
+   [006-antigravity-support](../006-antigravity-support/00-antigravity-support.md)
+   so neither plan blocks the other's baseline delivery. Deterministic tool
    tests and agent execution evidence are reported separately.
 6. Linked and generated plugin installations expose the same tooling and
    contracts. Configuration survives package replacement, and all affected

@@ -75,12 +75,14 @@ these optional sections:
 | `profiles` | Existing complete worker profiles: non-empty `agent`, `model`, `effort` strings, existing name grammar, no unknown fields |
 | `roles` | Existing role names assigned individually to profile names |
 | `review-seats` | Existing `R1`–`R4` assignments |
-| `peer-companions` | Only host keys `codex` and `claude`, each naming a worker profile |
+| `peer-companions` | Open host engine keys using the existing profile-name identifier grammar (for example `codex`, `claude`, `antigravity`, `opencode`), each naming a worker profile |
 
-Reject text `version: "1"`, unsupported versions, unknown sections and `phases`.
+Reject text `version: "1"`, unsupported versions, unknown sections, `phases`
+and malformed `peer-companions` host keys (empty, spaces or invalid characters).
 Reuse existing optional-section handling for the three existing sections and
-apply the same mapping convention to `peer-companions`. Both host keys may be
-omitted. Do not add version or peer keys to repository, plan or phase schemas.
+apply the same mapping convention to `peer-companions`. The section and any
+host key may be omitted. Do not add version or peer keys to repository, plan or
+phase schemas.
 
 Merge bundled defaults and the user layer before resolving references. Every
 user role, seat and companion reference must exist in that merged catalog.
@@ -132,9 +134,12 @@ node tools/user-config.mjs inspect [--user-config <absolute-file>]
 - The consulted bundled and user sources, with presence and content identities,
   and merged role/seat assignments with the existing `assignedBy` and
   `profileFrom` distinction.
-- For each supported host engine, the mapped companion's profile and complete
-  tuple, or an explicit marker that legacy dynamic selection is required. Do
-  not invent the runtime-configured model or host effort when no mapping exists.
+- For every configured `peer-companions` host key, its mapped profile and
+  complete tuple; for unmapped `codex` or `claude`, an explicit marker that
+  legacy dynamic selection applies; and an explicit indication that any other
+  unmapped host engine requires a mapping or explicit operator choice rather
+  than guessed defaults. Do not invent the runtime-configured model or host
+  effort when no mapping exists.
 - A clear indication that this is a bundled-plus-user preview, not settings
   applied by a live workflow or evidence of model availability.
 
@@ -168,8 +173,8 @@ Keep failing development checks internal; deliver one coherent green phase.
 | Claim | Required evidence |
 | --- | --- |
 | Native paths and explicit selection are correct | Injected-platform tests cover all three OSes, CLI over environment over native, empty values, invalid roots, relative XDG, drive-relative/root-relative Windows paths, UNC and override bypass of unavailable native roots. |
-| Loading is strict and reproducible | Fixture tests cover UTF-8/BOM/YAML boundaries, unsupported or missing version, unknown keys, bad tuple shapes and references; digest matches the bytes parsed. Reuse existing parser tests rather than rebuilding its full suite. |
-| Merge and preview explain actual inputs | Tests distinguish whole-profile replacement from field merge, individual assignment priority, user below repository, `assignedBy` versus `profileFrom`, mapped companion versus dynamic fallback, and valid unused mappings without runtime probes. |
+| Loading is strict and reproducible | Fixture tests cover UTF-8/BOM/YAML boundaries, unsupported or missing version, unknown keys, bad tuple shapes, invalid `peer-companions` host key syntax (empty, spaces, punctuation) and undefined references; digest matches the bytes parsed. Reuse existing parser tests rather than rebuilding its full suite. |
+| Merge and preview explain actual inputs | Tests distinguish whole-profile replacement from field merge, individual assignment priority, user below repository, `assignedBy` versus `profileFrom`, mapped companion (including non-legacy host engines such as `antigravity` or `opencode`) versus legacy dynamic fallback for unmapped `codex`/`claude` versus explicit operator choice for other unmapped hosts, and valid unused mappings without runtime probes. |
 | CLI preserves inputs and reports failures | Real subprocess tests cover both operations, statuses and output channels, absent native and explicit missing files, directory/unreadable input, spaces/non-ASCII paths and readable symlinks where supported. Use a deterministic I/O-error test when host permissions cannot produce an unreadable fixture. Before/after inventories verify no files are created or changed in the config directory, fixture checkout or package. |
 | Existing workflows do not consume the file early | With a valid user file selected through both native fixture discovery and the override environment, the existing `resolve.mjs` output and behavior remain unchanged. Existing config/path/installer/peer-record tests remain green. |
 | Packaged users receive the same tool | Regenerate `plugins/peer` through the maintained generator; exercise inspection from a relocated generated payload without `.git` or root development dependencies. The fixture uses its own config and bundled defaults. |
