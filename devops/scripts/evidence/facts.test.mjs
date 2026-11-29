@@ -6,25 +6,61 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { environmentFacts } from './facts.mjs';
 
-test('both version probes use the 30-second default limit', (t) => {
+test('the Windows npm version probe passes one shell command without an argument array', (t) => {
   const childProcess = createRequire(import.meta.url)('node:child_process');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   const calls = [];
-  const spawn = t.mock.method(childProcess, 'spawnSync', (command, _args, { timeout }) => {
-    calls.push({ command, timeout });
-    return { status: 0, stdout: 'version 1.2.3\n' };
+  const env = { PATH: 'fixture path' };
+  const spawn = t.mock.method(childProcess, 'spawnSync', (...args) => {
+    calls.push(args);
+    return { status: 0, stdout: args[0].startsWith('npm') ? '10.9.9\n' : 'git version 2.50.1\n' };
   });
   try {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
     syncBuiltinESMExports();
-    environmentFacts({});
-    assert.deepEqual(calls, [
-      { command: 'npm', timeout: 30_000 },
-      { command: 'git', timeout: 30_000 },
-    ]);
+    const { environment, unavailable } = environmentFacts(env, { probeTimeout: 1234 });
+    assert.equal(environment.npm, '10.9.9');
+    assert.deepEqual(unavailable, []);
+    const [command, options, extra] = calls[0];
+    assert.equal(command, 'npm --version');
+    assert.equal(extra, undefined, 'the shell receives no separate argument array');
+    assert.equal(options.shell, true);
+    assert.equal(options.env, env);
+    assert.equal(options.timeout, 1234);
+    assert.equal(options.windowsHide, true);
+    assert.deepEqual(calls[1].slice(0, 2), ['git', ['--version']]);
+    assert.equal(calls[1][2].shell, false);
   } finally {
+    Object.defineProperty(process, 'platform', platform);
     spawn.mock.restore();
     syncBuiltinESMExports();
   }
 });
+
+for (const platformName of ['linux', 'win32']) {
+  test(`both version probes use the 30-second default limit on ${platformName}`, (t) => {
+    const childProcess = createRequire(import.meta.url)('node:child_process');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const calls = [];
+    const spawn = t.mock.method(childProcess, 'spawnSync', (command, args, options = args) => {
+      calls.push({ command, timeout: options.timeout });
+      return { status: 0, stdout: 'version 1.2.3\n' };
+    });
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: platformName });
+      syncBuiltinESMExports();
+      environmentFacts({});
+      assert.deepEqual(calls, [
+        { command: platformName === 'win32' ? 'npm --version' : 'npm', timeout: 30_000 },
+        { command: 'git', timeout: 30_000 },
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      spawn.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
 
 test('a tool the environment cannot find is recorded as null with its reason, beside the facts that are known', (t) => {
   const empty = fs.mkdtempSync(path.join(tmpdir(), 'evidence facts-'));

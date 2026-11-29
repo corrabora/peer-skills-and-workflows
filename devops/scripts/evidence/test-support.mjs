@@ -44,6 +44,13 @@ export function repository(t) {
   return { root, outer, env, git, write };
 }
 
+/** Copy every fixture entry through Node's JavaScript traversal. */
+export function copyTree(source, target) {
+  // A filter avoids the native recursive-copy path, which can abort on
+  // Windows Node 22. Include every entry, preserving the ordinary copy result.
+  fs.cpSync(source, target, { recursive: true, filter: () => true });
+}
+
 /** Whether a mode-0 entry blocks this process: root, and Windows, ignore POSIX modes. */
 export const MODES_ENFORCED =
   process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;

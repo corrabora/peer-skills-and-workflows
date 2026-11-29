@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { captureEvidence } from './capture.mjs';
 import { validateEvidence } from './validate.mjs';
-import { repository } from './test-support.mjs';
+import { copyTree, repository } from './test-support.mjs';
 
 const faults = [
   ['non-object', 'record-shape', () => null],
@@ -170,7 +170,7 @@ test('record validation rejects malformed and contradictory proof claims with st
   for (const [name, code, change, message] of faults) {
     await t.test(name, () => {
       const copy = path.join(fixture.outer, name);
-      fs.cpSync(directory, copy, { recursive: true });
+      copyTree(directory, copy);
       fs.writeFileSync(path.join(copy, 'record.json'), JSON.stringify(change(structuredClone(record))));
       let result;
       assert.doesNotThrow(() => {
@@ -188,7 +188,7 @@ test('record validation rejects malformed and contradictory proof claims with st
   }
   await t.test('independent defects in one passed outcome', () => {
     const copy = path.join(fixture.outer, 'combined-outcome');
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     const [first, second] = record.outcomes;
     fs.writeFileSync(
       path.join(copy, 'record.json'),
@@ -214,7 +214,7 @@ test('record validation rejects malformed and contradictory proof claims with st
   });
   await t.test('independent-defects-together', () => {
     const copy = path.join(fixture.outer, 'combined');
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     fs.writeFileSync(
       path.join(copy, 'record.json'),
       JSON.stringify({

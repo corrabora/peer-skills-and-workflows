@@ -9,7 +9,7 @@ import { captureEvidence } from './capture.mjs';
 import { serializeMetadata } from './metadata-files.mjs';
 import { selectionDigest } from './selection.mjs';
 import { validateEvidence } from './validate.mjs';
-import { repository } from './test-support.mjs';
+import { copyTree, repository } from './test-support.mjs';
 
 function selectedCapture(t) {
   const fixture = repository(t);
@@ -122,7 +122,7 @@ test('the selection digest is a known answer under both win32 and POSIX runtimes
 test('validate accepts a record captured on win32 on any host', (t) => {
   const { directory, record } = selectedCapture(t);
   const win32 = path.join(path.dirname(directory), 'win32-capture');
-  fs.cpSync(directory, win32, { recursive: true });
+  copyTree(directory, win32);
   const selection = record.selection.map((check, index) => ({
     ...check,
     command: WIN32_NODE,

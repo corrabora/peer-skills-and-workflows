@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { commandFixture } from './test-support.mjs';
+import { copyTree, commandFixture } from './test-support.mjs';
 
 const json = (result) => {
   try {
@@ -34,7 +34,7 @@ test('select and validate commands consume a capture against the canonical expec
   assert.match(securitySelected.stderr, /evidence-not-found/u);
 
   const retained = path.join(fixture.outer, 'retained copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const validated = fixture.run(['validate', retained, ...candidate]);
   assert.equal(validated.status, 0, validated.stderr);
   assert.deepEqual(json(validated), { ok: true, findings: [], freshness: 'not-assessed' });
@@ -57,7 +57,7 @@ test('validate CLI pins selected record bytes and rejects a malformed record dig
   assert.equal(selected.status, 0, selected.stderr);
   const { receipt } = JSON.parse(selected.stdout);
   const retained = path.join(fixture.outer, 'retained bound copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const args = ['validate', retained, ...candidate, `--record=${receipt.record}`];
   const valid = fixture.run(args);
   assert.equal(valid.status, 0, valid.stderr);

@@ -13,15 +13,14 @@ const PROBE_TIMEOUT_MS = 30_000;
  * the timeout is its reason.
  */
 function probe(command, env, timeout) {
-  // npm is a command script on Windows, which only a shell can start; the
-  // arguments are constant, so the shell adds no injected input.
-  const result = spawnSync(command, ['--version'], {
-    env,
-    encoding: 'utf8',
-    timeout,
-    shell: command === 'npm' && process.platform === 'win32',
-    windowsHide: true,
-  });
+  // npm is a command script on Windows, which only a shell can start. The
+  // shell receives one constant command line, so it adds no injected input,
+  // and no argument array, which Node 24 warns about alongside a shell.
+  const options = { env, encoding: 'utf8', timeout, windowsHide: true };
+  const result =
+    command === 'npm' && process.platform === 'win32'
+      ? spawnSync(`${command} --version`, { ...options, shell: true })
+      : spawnSync(command, ['--version'], { ...options, shell: false });
   if (result.error) return { reason: result.error.message };
   if (result.status !== 0) return { reason: `exited ${result.status ?? result.signal}: ${result.stderr.trim()}` };
   const line = result.stdout.trim().split(/\r?\n/u)[0];

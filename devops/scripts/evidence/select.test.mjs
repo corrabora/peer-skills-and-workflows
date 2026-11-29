@@ -13,6 +13,7 @@ import {
   MODES_ENFORCED,
   commandFixture,
   committedRepository,
+  copyTree,
   expectedIdentity,
   repository,
   withMode,
@@ -294,7 +295,7 @@ for (const [kind, code] of [
       fs.writeFileSync(file, JSON.stringify(record));
     } else {
       const elsewhere = path.join(fixture.outer, 'attempt elsewhere');
-      fs.cpSync(passed.directory, elsewhere, { recursive: true });
+      copyTree(passed.directory, elsewhere);
       fs.symlinkSync(
         elsewhere,
         path.join(store, `capture-${String(sequence + 1).padStart(6, '0')}-linked`),

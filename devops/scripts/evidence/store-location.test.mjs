@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { captureEvidence } from './capture.mjs';
 import { requireUsableStore } from './store-location.mjs';
+import * as support from './test-support.mjs';
 import { MODES_ENFORCED, repository, withMode } from './test-support.mjs';
 
 function aligned(t, ignored = true) {
@@ -107,6 +108,32 @@ for (const kind of ['work tree', 'alias', 'git storage', 'discovery ceiling']) {
     );
   });
 }
+
+// Tests retain copies of a capture inside the fixture's non-ASCII temporary
+// directory; the copy must keep every nested entry, its name and its bytes.
+test('copyTree copies nested entries with non-ASCII names and their exact bytes to a new directory', (t) => {
+  const fixture = repository(t);
+  const source = path.join(fixture.outer, 'capture é');
+  const files = {
+    'record.json': Buffer.from('{"result":"pass"}\n'),
+    'artifacts/ünïcode name.txt': Buffer.from('text é\r\n'),
+    'artifacts/nested/deeper/bytes.bin': Buffer.from([0, 255, 0xc3, 0x28, 10]),
+  };
+  for (const [file, bytes] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+    fs.writeFileSync(path.join(source, file), bytes);
+  }
+  const target = path.join(fixture.outer, 'retained copy é');
+  assert.equal(typeof support.copyTree, 'function', 'test support provides copyTree');
+  support.copyTree(source, target);
+  const listed = (directory) =>
+    fs
+      .readdirSync(directory, { recursive: true, withFileTypes: true })
+      .map((entry) => `${path.relative(directory, path.join(entry.parentPath, entry.name))}:${entry.isDirectory()}`)
+      .sort();
+  assert.deepEqual(listed(target), listed(source));
+  for (const [file, bytes] of Object.entries(files)) assert.deepEqual(fs.readFileSync(path.join(target, file)), bytes);
+});
 
 // The permission fixtures below rely on this: a fixture's mode is restored on
 // every way out of the test body, so a failing test leaves nothing the

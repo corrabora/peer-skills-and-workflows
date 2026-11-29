@@ -7,7 +7,14 @@ import { captureEvidence } from './capture.mjs';
 import { INVALID_UTF8, paddedTo, withBytes } from './test-bytes.mjs';
 import { FIFO_LIMIT_MS, examineWithoutBlocking } from './test-entry-access.mjs';
 import { LINK_PRIVILEGE, fileLinksAllowed } from './test-file-links.mjs';
-import { MODES_ENFORCED, commandFixture, committedRepository, expectedIdentity, withMode } from './test-support.mjs';
+import {
+  MODES_ENFORCED,
+  commandFixture,
+  committedRepository,
+  copyTree,
+  expectedIdentity,
+  withMode,
+} from './test-support.mjs';
 import { artifactDigest, artifactManifest } from './artifacts.mjs';
 import { METADATA_FILE_LIMIT, serializeMetadata } from './metadata-files.mjs';
 import { validateEvidence } from './validate.mjs';
@@ -23,7 +30,7 @@ test('retained-copy validation is read-only and reports independent artifact and
     env: fixture.env,
   });
   const retained = path.join(fixture.outer, 'retained copy é');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   fs.rmSync(directory, { recursive: true });
   const validation = await import('./validate.mjs').catch((error) => ({ loadError: error }));
   assert.equal(typeof validation.validateEvidence, 'function', `validate.mjs: ${validation.loadError?.message}`);
@@ -239,7 +246,7 @@ test('a retained copy is bound to its selection receipt, so a self-consistent re
     selectionDigest: captured.record.selectionDigest,
   });
   const retained = path.join(fixture.outer, 'retained copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const expected = {
     head: receipt.head,
     tree: receipt.tree,
@@ -276,7 +283,7 @@ test('the hashed selection artifact must express the same literal scope as the a
   ]) {
     await t.test(name, () => {
       const copy = path.join(fixture.outer, name);
-      fs.cpSync(directory, copy, { recursive: true });
+      copyTree(directory, copy);
       fs.writeFileSync(path.join(copy, 'selection.json'), bytes);
       const altered = structuredClone(record);
       altered.artifacts.find((artifact) => artifact.path === 'selection.json').sha256 = artifactDigest(
@@ -388,7 +395,7 @@ for (const kind of ['a symbolic link', 'a directory']) {
       env: fixture.env,
     });
     const retained = path.join(fixture.outer, 'retained copy');
-    fs.cpSync(directory, retained, { recursive: true });
+    copyTree(directory, retained);
     const expected = { head: record.head, tree: record.indexTree, record: artifactDigest(directory, 'record.json') };
     assert.deepEqual(validateEvidence(retained, expected).findings, [], 'the regular copy is the control');
     if (kind === 'a symbolic link' && !fileLinksAllowed(retained)) return t.skip(LINK_PRIVILEGE);
@@ -417,7 +424,7 @@ test('a symbolic link in a retained copy is reported as artifact-type at its pat
     env: fixture.env,
   });
   const retained = path.join(fixture.outer, 'retained copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const expected = { head: record.head, tree: record.indexTree, record: artifactDigest(directory, 'record.json') };
   assert.deepEqual(validateEvidence(retained, expected).findings, [], 'the regular copy is the control');
   const outside = path.join(fixture.outer, 'outside the copy.txt');
@@ -451,7 +458,7 @@ test(
     const { directory } = JSON.parse(captured.stdout);
     const record = JSON.parse(fs.readFileSync(path.join(directory, 'record.json'), 'utf8'));
     const retained = path.join(fixture.outer, 'retained copy');
-    fs.cpSync(directory, retained, { recursive: true });
+    copyTree(directory, retained);
     const args = [
       'validate',
       retained,
@@ -489,7 +496,7 @@ test('the receipt digest is checked against the same bytes the validator decoded
     env: fixture.env,
   });
   const retained = path.join(fixture.outer, 'retained copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const expected = { head: record.head, tree: record.indexTree, record: artifactDigest(directory, 'record.json') };
   assert.equal(validateEvidence(retained, expected).ok, true);
   // A byte-identical restatement of the same claims is a different record.
@@ -521,7 +528,7 @@ test('a retained copy whose record.json alone holds invalid UTF-8 is refused as 
     env: fixture.env,
   });
   const retained = path.join(fixture.outer, 'retained copy');
-  fs.cpSync(directory, retained, { recursive: true });
+  copyTree(directory, retained);
   const file = path.join(retained, 'record.json');
   const selectionBytes = fs.readFileSync(path.join(retained, 'selection.json'));
   const pinned = { head: record.head, tree: record.indexTree, record: artifactDigest(directory, 'record.json') };
@@ -598,7 +605,7 @@ test('a retained copy whose selection.json alone holds invalid UTF-8 or a repeat
   assert.notEqual(planted.at(-1)[1].toString('utf8'), shaped, 'the member is repeated');
   for (const [what, bytes] of planted) {
     const copy = path.join(fixture.outer, what);
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     fs.writeFileSync(path.join(copy, 'selection.json'), bytes);
     const altered = structuredClone(record);
     altered.artifacts.find((artifact) => artifact.path === 'selection.json').sha256 = artifactDigest(
@@ -641,7 +648,7 @@ test('a directory at selection.json is reported as the selection file, with and 
     [false, [selectionFile]],
   ]) {
     const copy = path.join(fixture.outer, listed ? 'directory-listed' : 'directory-unlisted');
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     fs.rmSync(path.join(copy, 'selection.json'));
     fs.mkdirSync(path.join(copy, 'selection.json'));
     const altered = structuredClone(record);
@@ -673,7 +680,7 @@ test('validate decodes record.json at the metadata bound and refuses it one byte
     ['above', METADATA_FILE_LIMIT + 1, false],
   ]) {
     const copy = path.join(fixture.outer, name);
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     const padded = paddedTo(size, (padding) => ({ ...record, runtime: { ...record.runtime, padding } }));
     assert.equal(serializeMetadata(padded).length, size);
     fs.writeFileSync(path.join(copy, 'record.json'), serializeMetadata(padded));
@@ -704,7 +711,7 @@ test('validate decodes selection.json at the metadata bound and reports it one b
     ['above', METADATA_FILE_LIMIT + 1, false],
   ]) {
     const copy = path.join(fixture.outer, name);
-    fs.cpSync(directory, copy, { recursive: true });
+    copyTree(directory, copy);
     // JSON whitespace keeps the selection deep-equal to the record's while reaching the size.
     const original = serializeMetadata(record.selection);
     const bytes = Buffer.concat([original, Buffer.alloc(size - original.length, 0x20)]);
