@@ -22,6 +22,8 @@ function withoutToolchain(name) {
       return !['test', 'test-support'].some((excluded) => relative === excluded || relative.startsWith(`${excluded}/`));
     },
   });
+  // The legacy entry points delegate to the canonical registry, which lives here.
+  fs.cpSync(path.join(root, 'devops'), path.join(fixture, 'devops'), { recursive: true });
   return fixture;
 }
 
@@ -44,12 +46,22 @@ test('the lint CLI fails visibly with the installation command when the toolchai
   assert.equal(fs.existsSync(path.join(fixture, 'node_modules')), false, 'lint never installs tools');
 });
 
-test('verify runs lint first and stops before the existing checks when tools are missing', () => {
+test('verify reports a missing toolchain, blocks only its dependents and still runs independent checks', () => {
   const fixture = withoutToolchain('verify');
   const result = run(fixture, 'verify.mjs');
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(result.stdout.trim(), 'verify: lint', 'no existing gate step runs before or after the failed lint');
-  assert.match(result.stderr, /authoring toolchain/);
-  assert.ok(result.stderr.includes(LINT_INSTALL), result.stderr);
+  const output = result.stdout + result.stderr;
+  assert.equal(result.status, 1, output);
+  assert.ok(output.includes(LINT_INSTALL), output);
+  for (const name of ['javascript-lint', 'module-root-lint', 'holding-pen-lint', 'tests']) {
+    assert.ok(output.includes(`${name} not run; prerequisite toolchain did not pass`), `${name}\n${output}`);
+  }
+  assert.match(output, /vendored dependencies match their lockfile and manifest/u, 'an independent check still ran');
   assert.equal(fs.existsSync(path.join(fixture, 'node_modules')), false, 'verify never installs tools');
+});
+
+test('the lint CLI runs exactly the registry entry for JavaScript lint', () => {
+  const fixture = withoutToolchain('lint-delegation');
+  const result = run(fixture, 'lint.mjs');
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout + result.stderr, /1 check\(s\) ran, 0 skipped; failed: javascript-lint/u);
 });

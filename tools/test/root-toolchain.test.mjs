@@ -15,17 +15,20 @@ const PINS = {
   'eslint-config-prettier': '10.1.8',
   'eslint-plugin-n': '18.5.0',
   'eslint-plugin-prettier': '5.5.7',
+  'mdast-util-from-markdown': '2.1.0',
   prettier: '3.9.10',
+  'toml-eslint-parser': '1.0.3',
+  typescript: '6.0.3',
 };
 
-test('the root package owns the exact development toolchain and lint-first npm aliases', () => {
+test('the root package owns the exact development toolchain and npm aliases reach the one registry', () => {
   const manifest = json('package.json');
   assert.deepEqual(manifest.devDependencies, PINS);
   assert.equal(manifest.dependencies, undefined, 'runtime dependencies remain vendored');
   assert.equal(manifest.engines.node, '>=22', 'the derived runtime keeps its Node floor');
   assert.equal(manifest.scripts.lint, 'node tools/lint.mjs');
   assert.equal(manifest.scripts.verify, 'node tools/verify.mjs');
-  assert.match(manifest.scripts.test, /(?:npm run lint|node tools\/lint\.mjs)\s*&&\s*node --test/);
+  assert.equal(manifest.scripts.test, 'node devops/scripts/lint.mjs', 'npm test runs the whole registry once');
 });
 
 test('the real root lock describes only the development graph and never ships in the payload', () => {

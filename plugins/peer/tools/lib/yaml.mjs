@@ -104,8 +104,12 @@ export function decodeUtf8(bytes) {
 
 let yaml;
 
-/** Load the package, resolved beside this module whatever the working directory. */
-function loadYaml() {
+/**
+ * The vendored `yaml` package, resolved beside this module whatever the
+ * working directory. A package that is missing from the vendored payload
+ * throws `MissingDependencyError`; any other failure to load it is rethrown.
+ */
+export function loadYaml() {
   if (yaml) return yaml;
   try {
     yaml = require(YAML_PACKAGE);

@@ -115,14 +115,21 @@ node tools/commit-message.mjs <message-file>
 Use an absolute script path when running from a subdirectory. The checker reads
 the message and Git index without changing either. A valid message exits 0;
 invalid content, unreadable input or a Git failure exits 1; incorrect arguments
-exit 2. Findings point to this guidance. It uses Node.js and Git, with no extra
-npm dependency, Rust workspace, task runner or release tooling.
+exit 2. Each finding is one line naming the message file, a stable code and the
+cleaned line, for example
+`commit-message: <file>: [subject-imperative] cleaned line 1: ...`, and the
+findings point to this guidance. The message path and diagnostic detail
+follow the [one-line display rule](validator-reporting.md#the-finding-protocol).
+An unreadable or non-UTF-8 message reports
+`message-read-error` and a missing Git context `git-context-error`; both state
+that the message was not validated. It uses Node.js and Git, with no extra npm
+dependency, Rust workspace, task runner or release tooling.
 
-The commit hook runs this message lint first, then the complete local gate:
-skill metadata validation, generated writing references, package reference
-checks, and the full `node --test` suite. A failed check or a check that cannot
-run blocks the commit. Every attempt runs fresh checks; a previous passing run
-does not release a later commit.
+The commit hook runs this message lint first, then the complete local gate,
+the [check suite](check-suites.md) that `node tools/verify.mjs` runs. A failed
+check or a check that cannot run blocks the commit, and the gate still runs
+every independent check so one attempt reports every failure. Every attempt
+runs fresh checks; a previous passing run does not release a later commit.
 Personal skill installations are not a prerequisite for this gate.
 
 Run all checks without attempting a commit with
@@ -163,8 +170,10 @@ a bullet, rejects body prose and undeclared footers, and requires a nonempty
 `BREAKING CHANGE:` callout for a subject marked with `!`. A callout is also
 accepted without `!`. A blank line ends a bullet's continuation.
 
-Reference detection covers common home, mounted-volume and account-qualified
-paths, plus directory-qualified filename tokens with an extension. It handles
+Reference detection uses the rule definitions shared with
+[no-external-refs-lint](house-lints.md#no-external-refs-lint): home,
+mounted-volume, per-user temporary and account-qualified paths, plus
+directory-qualified filename tokens with an extension. It handles
 slash and backslash separators, rejects traversal outside the repository, and
 checks recognized local filenames against the index. Public HTTP(S) URL spans
 are excluded. This is bounded pattern detection, not a complete prose or path

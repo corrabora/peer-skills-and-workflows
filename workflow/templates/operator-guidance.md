@@ -27,8 +27,8 @@ and known gaps. State that the list may be incomplete. Omit for a new run.>
 ### OG-<NNNN> — <short title>
 
 - Received: <date and time as observed, or `unknown`>; recorded <date and time>.
-- Source: <conversation, Orca message, earlier record>, linked: [<source>](<relative path>).
-- Answers: [<question, proposal or brief>](<relative path or #anchor>), or none.
+- Source: <conversation, Orca message, earlier record>, linked: [<source>](<relative path>). <!-- external-ref: template destination; replace it with a record-local path and remove this comment when filling the template. -->
+- Answers: [<question, proposal or brief>](<relative path or #anchor>), or none. <!-- external-ref: template destination; replace it with a record-local path and remove this comment when filling the template. -->
 - Kind: <request | constraint | clarification | disposition | design choice | authorization | scope or stop change | binding decision | override>.
 - Exact wording:
 

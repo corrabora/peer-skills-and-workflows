@@ -4,15 +4,50 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url));
+const rootManifest = path.join(repositoryRoot, 'package.json');
 /** Installs the authoring toolchain from the root development lock. */
 export const LINT_INSTALL = 'npm ci --ignore-scripts';
+
+/** The first error message line with text after removing a trailing colon and trimming. */
+export function firstCauseLine(error) {
+  for (const line of String(error?.message ?? error).split(/\r?\n/u)) {
+    const cause = line.replace(/:\s*$/u, '').trim();
+    if (cause) return cause;
+  }
+  return '';
+}
+
+/**
+ * The authoring-toolchain package `name`, resolved from `manifest`, the path or
+ * URL of the `package.json` whose development dependencies provide it: by
+ * default this repository's root manifest. A package that cannot be loaded
+ * throws an error that names the package and gives the cause's code alone
+ * when it is a string with a non-whitespace character. Otherwise it gives
+ * the first message line with text after removing a trailing colon and
+ * trimming, or says the package failed
+ * without a message. The error gives the install instruction and retains
+ * the original failure as its cause, so every module that needs the toolchain
+ * fails the same way. The code alone cannot tell a missing package from a
+ * missing dependency of an installed one.
+ */
+export function loadToolchainPackage(name, manifest = rootManifest) {
+  try {
+    return createRequire(manifest)(name);
+  } catch (error) {
+    const code = error?.code;
+    const cause =
+      typeof code === 'string' && code.trim() ? code : firstCauseLine(error) || 'the package failed without a message';
+    throw new Error(`Cannot load the authoring toolchain (${name}: ${cause}); run ${LINT_INSTALL}`, { cause: error });
+  }
+}
 
 /**
  * Variables through which Git hooks and callers can point Git at another
  * repository, index or object store. Lint selects files from the root it is
- * given, so target listing drops them.
+ * given, so target listing drops them. The list is frozen, so no importer
+ * can narrow what is dropped.
  */
-const REPOSITORY_VARIABLES = [
+export const REPOSITORY_VARIABLES = Object.freeze([
   'GIT_DIR',
   'GIT_COMMON_DIR',
   'GIT_WORK_TREE',
@@ -23,7 +58,7 @@ const REPOSITORY_VARIABLES = [
   'GIT_PREFIX',
   'GIT_CEILING_DIRECTORIES',
   'GIT_DISCOVERY_ACROSS_FILESYSTEM',
-];
+]);
 
 /** Tracked and unignored authored JavaScript, including the extensionless commit hook. */
 export function lintTargets(root = repositoryRoot) {
@@ -60,12 +95,7 @@ export function lintOutcome(results) {
 
 /** Lint authored sources with the root authoring toolchain and render its stylish report. */
 export async function lint({ root = repositoryRoot, devRoot = repositoryRoot, files } = {}) {
-  let ESLint;
-  try {
-    ({ ESLint } = createRequire(path.join(devRoot, 'package.json'))('eslint'));
-  } catch (error) {
-    throw new Error(`Cannot load the authoring toolchain; run ${LINT_INSTALL}`, { cause: error });
-  }
+  const { ESLint } = loadToolchainPackage('eslint', path.join(devRoot, 'package.json'));
   const eslint = new ESLint({
     cwd: root,
     overrideConfigFile: path.join(repositoryRoot, 'eslint.config.mjs'),

@@ -9,9 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runCheck } from '../../devops/scripts/check.mjs';
 import { WITHOUT_GIT } from '../test-support/git-environment.mjs';
 import { LINT_INSTALL } from '../lib/lint.mjs';
 import { PAYLOAD_DIRECTORY, PAYLOAD_PARTS } from '../lib/plugin-payload.mjs';
+import { registry, runCheckSuite } from '../../devops/scripts/lint.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'peer payload lint é-')));
@@ -54,11 +56,7 @@ function generate(dir) {
 test('the gate reports a shipped JavaScript source that lint does not cover', async () => {
   const payload = await import('../lib/plugin-payload.mjs');
   assert.equal(typeof payload.checkPayloadLintCoverage, 'function', 'the payload needs a lint coverage check');
-  assert.match(
-    fs.readFileSync(path.join(root, 'tools/verify.mjs'), 'utf8'),
-    /checkPayloadLintCoverage\(/,
-    'verify runs the coverage check',
-  );
+  assert.equal(runCheckSuite(registry, ['--only=payload-lint-coverage']), 0, 'the canonical gate executes coverage');
   const dir = source('coverage');
   fs.appendFileSync(path.join(dir, '.gitignore'), 'skills/hidden.mjs\n');
   fs.writeFileSync(path.join(dir, 'skills/hidden.mjs'), 'export {};\n');
@@ -74,6 +72,9 @@ test('the gate reports a shipped JavaScript source that lint does not cover', as
     errors.some((line) => line.includes('skills/hidden.mjs')),
     `the diagnostic names the file: ${errors.join('\n')}`,
   );
+  errors.length = 0;
+  assert.equal(await runCheck(['payload-lint-coverage'], { root: dir, out }), 1);
+  assert.deepEqual(errors, ['FAIL    payload JavaScript is not a lint target: skills/hidden.mjs']);
   fs.rmSync(path.join(dir, 'skills/hidden.mjs'));
   errors.length = 0;
   assert.equal(

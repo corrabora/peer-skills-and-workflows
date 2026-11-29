@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { runNode } from './lib/run-node.mjs';
 import { sourceRoot, terminal as out, usage } from './lib/cli.mjs';
+import { verificationEnvironment } from '../devops/scripts/git-environment.mjs';
 
 const [messagePath, ...extra] = process.argv.slice(2);
 if (!messagePath || extra.length || messagePath.startsWith('-')) usage('node tools/commit-verify.mjs <message-file>');
@@ -13,7 +14,7 @@ if (!runNode([path.join(sourceRoot, 'tools', 'commit-message.mjs'), path.resolve
 // Git exports the committing repository's GIT_DIR, GIT_INDEX_FILE and settings
 // to hooks. The gate checks the working tree and its tests create their own
 // repositories, so it runs as from a shell, without any inherited Git variable.
-const gateEnvironment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+const gateEnvironment = verificationEnvironment(process.env);
 if (!runNode([path.join(sourceRoot, 'tools', 'verify.mjs')], sourceRoot, gateEnvironment)) {
   out.error('commit-verify: commit blocked; fix the failing checks and retry');
   process.exit(1);

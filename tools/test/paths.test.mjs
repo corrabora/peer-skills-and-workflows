@@ -26,11 +26,15 @@ test("run roots sit in the checkout's local workflow directory, per host path ru
     '/work/repo/.peer-skills-and-workflows/runs/run_021a27881b97',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     runRoot('/Users/Ada Lovelace/src/repo', 'run_1', 'darwin'),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     '/Users/Ada Lovelace/src/repo/.peer-skills-and-workflows/runs/run_1',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     localDirectory('C:\\Users\\Zoë Q\\src\\repo', 'win32'),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     'C:\\Users\\Zoë Q\\src\\repo\\.peer-skills-and-workflows',
   );
   assert.equal(runRoot('C:\\src\\repo', 'run_1', 'win32'), 'C:\\src\\repo\\.peer-skills-and-workflows\\runs\\run_1');
@@ -61,55 +65,72 @@ test('run ids are single plain names', () => {
 
 test('simulated skill scopes per engine, honouring an absolute CLAUDE_CONFIG_DIR', () => {
   assert.deepEqual(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     skillScopes({ platform: 'win32', env: {}, home: 'C:\\Users\\a' }).map((s) => s.dir),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     ['C:\\Users\\a\\.agents\\skills', 'C:\\Users\\a\\.claude\\skills'],
   );
   assert.deepEqual(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     skillScopes({ platform: 'linux', env: { CLAUDE_CONFIG_DIR: '/cfg/claude' }, home: '/home/a' }).map((s) => s.dir),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     ['/home/a/.agents/skills', '/cfg/claude/skills'],
   );
 });
 
 test('simulated machine-local bases per host, refusing a missing or relative root', () => {
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     machineBase({ platform: 'darwin', env: {}, home: '/Users/a' }),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     '/Users/a/Library/Application Support/PeerSkillsAndWorkflows',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     machineBase({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, home: 'C:\\Users\\a' }),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     'C:\\Users\\a\\AppData\\Local\\PeerSkillsAndWorkflows',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     machineBase({ platform: 'linux', env: {}, home: '/home/a' }),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     '/home/a/.local/state/peer-skills-and-workflows',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     machineBase({ platform: 'linux', env: { XDG_STATE_HOME: '/state' }, home: '/home/a' }),
     '/state/peer-skills-and-workflows',
   );
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     machineBase({ platform: 'linux', env: { XDG_STATE_HOME: 'state' }, home: '/home/a' }),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     '/home/a/.local/state/peer-skills-and-workflows',
     'a relative XDG_STATE_HOME is ignored',
   );
   for (const env of [{}, { LOCALAPPDATA: 'AppData\\Local' }]) {
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     assert.throws(() => machineBase({ platform: 'win32', env, home: 'C:\\Users\\a' }), /LOCALAPPDATA/);
   }
   assert.throws(() => machineBase({ platform: 'darwin', env: {}, home: '' }), /home directory is unknown/);
 });
 
 test('scratch roots sit in their own namespace, keyed by checkout and run', () => {
+  // external-ref: the fixture names a synthetic home path to test platform-specific path handling
   const linux = { platform: 'linux', env: {}, home: '/home/a' };
   const key = repositoryKey('/work/one/repo', 'linux');
   assert.equal(key, 'repo-85ffe18bd00acaa6', 'keys stay stable, so a run keeps finding its scratch');
   assert.equal(
     scratchRoot(linux, '/work/one/repo', 'run_1'),
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     `/home/a/.local/state/peer-skills-and-workflows/scratch/repositories/${key}/runs/run_1`,
   );
   assert.notEqual(key, repositoryKey('/work/two/repo', 'linux'), 'same-named checkouts stay apart');
   assert.notEqual(scratchRoot(linux, '/work/one/repo', 'run_1'), scratchRoot(linux, '/work/one/repo', 'run_2'));
   assert.match(repositoryKey('C:\\src\\my repo', 'win32'), /^my-repo-[0-9a-f]{16}$/);
   assert.equal(
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     scratchRoot({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' }, home: 'C:\\Users\\a' }, 'C:\\src\\repo', 'run_1'),
     `C:\\L\\PeerSkillsAndWorkflows\\scratch\\repositories\\${repositoryKey('C:\\src\\repo', 'win32')}\\runs\\run_1`,
   );

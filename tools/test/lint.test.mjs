@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WITHOUT_GIT } from '../test-support/git-environment.mjs';
 
 const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'peer lint é-')));
@@ -145,6 +145,139 @@ test('lint() fails with the install command when the authoring toolchain is miss
     assert.ok(error.message.includes(LINT_INSTALL), error.message);
     return true;
   });
+});
+
+// Every module that needs a package of the authoring toolchain loads it through
+// one function, so that the install instruction and the original failure are
+// the same wherever the package is wanted.
+test('loadToolchainPackage loads a package from the manifest location, and names the install command when it cannot', async () => {
+  const { loadToolchainPackage, LINT_INSTALL } = await import('../lib/lint.mjs');
+  const manifest = path.join(repositoryRoot, 'package.json');
+  assert.equal(typeof loadToolchainPackage('eslint', manifest).ESLint, 'function', 'a path to the manifest');
+  assert.equal(
+    typeof loadToolchainPackage('eslint', pathToFileURL(manifest)).ESLint,
+    'function',
+    'a URL of the manifest',
+  );
+  const bare = path.join(scratch, 'loader-no-toolchain');
+  fs.mkdirSync(bare);
+  fs.writeFileSync(path.join(bare, 'package.json'), '{}\n');
+  assert.throws(
+    () => loadToolchainPackage('eslint', path.join(bare, 'package.json')),
+    (error) => {
+      assert.equal(
+        error.message,
+        `Cannot load the authoring toolchain (eslint: MODULE_NOT_FOUND); run ${LINT_INSTALL}`,
+      );
+      assert.equal(error.cause?.code, 'MODULE_NOT_FOUND');
+      return true;
+    },
+  );
+});
+
+// The message names the package and why it failed: the cause's code when it
+// has one, and otherwise the first line of its message. A package that is
+// installed but fails while it loads is named the same way as one that is
+// missing, with its own cause.
+test('loadToolchainPackage names the package and the cause of a failure other than a missing package', async () => {
+  const { loadToolchainPackage, LINT_INSTALL } = await import('../lib/lint.mjs');
+  const root = path.join(scratch, 'loader-failing-packages');
+  write(root, {
+    'package.json': '{}\n',
+    'node_modules/coded/package.json': '{ "main": "index.js" }\n',
+    'node_modules/coded/index.js': "throw Object.assign(new Error('denied'), { code: 'EACCES' });\n",
+    'node_modules/uncoded/package.json': '{ "main": "index.js" }\n',
+    'node_modules/uncoded/index.js': "throw new Error('broken while loading\\nsecond line');\n",
+  });
+  for (const [name, cause] of [
+    ['coded', 'EACCES'],
+    ['uncoded', 'broken while loading'],
+  ]) {
+    assert.throws(
+      () => loadToolchainPackage(name, path.join(root, 'package.json')),
+      (error) => {
+        assert.equal(error.message, `Cannot load the authoring toolchain (${name}: ${cause}); run ${LINT_INSTALL}`);
+        assert.ok(error.cause instanceof Error, name);
+        return true;
+      },
+      name,
+    );
+  }
+});
+
+// The cause is never empty. A failure without a code is named by the first
+// line of its message that holds text once a trailing colon is removed and it
+// is trimmed, or by a fixed phrase when no line does.
+test('loadToolchainPackage names a cause for a failure without a code whose message has no usable first line', async () => {
+  const { loadToolchainPackage, LINT_INSTALL } = await import('../lib/lint.mjs');
+  const root = path.join(scratch, 'loader-unexplained-packages');
+  write(root, {
+    'package.json': '{}\n',
+    'node_modules/empty/package.json': '{ "main": "index.js" }\n',
+    'node_modules/empty/index.js': "throw new Error('');\n",
+    'node_modules/blank-first/package.json': '{ "main": "index.js" }\n',
+    'node_modules/blank-first/index.js': "throw new Error('\\nsecond line');\n",
+    'node_modules/colon/package.json': '{ "main": "index.js" }\n',
+    'node_modules/colon/index.js': "throw new Error(':');\n",
+  });
+  for (const [name, cause] of [
+    ['empty', 'the package failed without a message'],
+    ['blank-first', 'second line'],
+    ['colon', 'the package failed without a message'],
+  ]) {
+    assert.throws(
+      () => loadToolchainPackage(name, path.join(root, 'package.json')),
+      (error) => {
+        assert.equal(error.message, `Cannot load the authoring toolchain (${name}: ${cause}); run ${LINT_INSTALL}`);
+        assert.equal(error.cause?.code, undefined, name);
+        return true;
+      },
+      name,
+    );
+  }
+});
+
+// A code names the cause only when it is a string holding a character other
+// than whitespace; a blank code falls back like a missing one.
+test('loadToolchainPackage names a cause for a failure whose code is blank', async () => {
+  const { loadToolchainPackage, LINT_INSTALL } = await import('../lib/lint.mjs');
+  const root = path.join(scratch, 'loader-blank-codes');
+  write(root, {
+    'package.json': '{}\n',
+    'node_modules/empty-code/package.json': '{ "main": "index.js" }\n',
+    'node_modules/empty-code/index.js': "throw Object.assign(new Error('broken while loading'), { code: '' });\n",
+    'node_modules/space-code/package.json': '{ "main": "index.js" }\n',
+    'node_modules/space-code/index.js': "throw Object.assign(new Error('broken while loading'), { code: '   ' });\n",
+    'node_modules/blank-unexplained/package.json': '{ "main": "index.js" }\n',
+    'node_modules/blank-unexplained/index.js': "throw Object.assign(new Error(':'), { code: '  ' });\n",
+  });
+  for (const [name, cause] of [
+    ['empty-code', 'broken while loading'],
+    ['space-code', 'broken while loading'],
+    ['blank-unexplained', 'the package failed without a message'],
+  ]) {
+    assert.throws(
+      () => loadToolchainPackage(name, path.join(root, 'package.json')),
+      (error) => {
+        assert.equal(error.message, `Cannot load the authoring toolchain (${name}: ${cause}); run ${LINT_INSTALL}`);
+        assert.ok(error.cause instanceof Error, name);
+        return true;
+      },
+      name,
+    );
+  }
+});
+
+// A caller that loads from this repository's own toolchain names no manifest;
+// only `lint({ devRoot })` loads from another one.
+test("loadToolchainPackage loads from the repository root's manifest when it is given none", async () => {
+  const { loadToolchainPackage } = await import('../lib/lint.mjs');
+  assert.equal(typeof loadToolchainPackage('eslint').ESLint, 'function');
+});
+
+test('the Git repository routing variables are frozen', async () => {
+  const { REPOSITORY_VARIABLES } = await import('../lib/lint.mjs');
+  assert.ok(Object.isFrozen(REPOSITORY_VARIABLES));
 });
 
 test('lint target selection keeps its repository root despite inherited Git routing variables', async () => {

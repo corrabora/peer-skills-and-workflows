@@ -1083,6 +1083,7 @@ test('a link loop is reported with its cause, not as a missing target', (t) => {
 // Native junction formats and permissions still need a Windows run.
 test("link ownership compares targets by each platform's path rules", () => {
   const expected = 'C:\\src\\pkg\\skills\\plan-reviewer';
+  // external-ref: the fixture names a synthetic home path to test platform-specific path handling
   const dir = 'C:\\Users\\a\\.claude\\skills';
   for (const text of [
     expected,
@@ -1105,6 +1106,7 @@ test("link ownership compares targets by each platform's path rules", () => {
 
   const posix = '/src/pkg/skills/plan-reviewer';
   for (const text of [posix, '/src/pkg/skills/plan-reviewer/', '../../../../src/pkg/skills/plan-reviewer']) {
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     assert.ok(sameLinkTarget('/home/a/.claude/skills', text, posix, 'linux'), `owned: ${text}`);
   }
   for (const text of [
@@ -1115,6 +1117,7 @@ test("link ownership compares targets by each platform's path rules", () => {
     '/src/pkg/skills/plan-reviewer\\\\',
     '/src/pkg/skills/plan-reviewer/\\',
   ]) {
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     assert.ok(!sameLinkTarget('/home/a/.claude/skills', text, posix, 'linux'), `foreign: ${text}`);
   }
   assert.ok(sameLinkTarget('/x', '/', '/', 'linux'), 'root');

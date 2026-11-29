@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { runCheck } from '../../devops/scripts/check.mjs';
+import { registry, runCheckSuite } from '../../devops/scripts/lint.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (relative) => {
@@ -56,10 +58,10 @@ test('root catalogs select one generated payload with separate native manifests 
 test('the offline gate validates the native package and rejects drift', async (t) => {
   const validator = path.join(root, 'tools/lib/plugin-package.mjs');
   assert.ok(fs.existsSync(validator), 'the package needs an offline plugin package validator');
-  assert.match(
-    fs.readFileSync(path.join(root, 'tools/verify.mjs'), 'utf8'),
-    /checkPluginPackage\(/,
-    'verify runs the validator',
+  assert.equal(
+    runCheckSuite(registry, ['--only=plugin-package']),
+    0,
+    'the canonical gate runs the native package validator',
   );
   const { checkPluginPackage } = await import(validator);
   const errors = [];
@@ -115,7 +117,7 @@ test('the offline gate validates the native package and rejects drift', async (t
     },
   };
   for (const [name, mutate] of Object.entries(mutations)) {
-    await t.test(name, () => {
+    await t.test(name, async () => {
       const copy = fs.mkdtempSync(path.join(os.tmpdir(), `peer-package-${name}-`));
       try {
         for (const part of ['.claude-plugin', '.agents', 'plugins']) {
@@ -134,6 +136,13 @@ test('the offline gate validates the native package and rejects drift', async (t
         errors.length = 0;
         assert.equal(checkPluginPackage({ sourceRoot: copy, out }), false, `${name} must fail package validation`);
         assert.ok(errors.length, `${name} needs an actionable diagnostic`);
+        if (name === 'name') {
+          errors.length = 0;
+          assert.equal(await runCheck(['plugin-package'], { root: copy, out }), 1);
+          assert.deepEqual(errors, [
+            'FAIL    plugin package (plugins/peer): .claude-plugin/plugin.json: name must be peer',
+          ]);
+        }
       } finally {
         fs.rmSync(copy, { recursive: true, force: true });
         fs.rmSync(`${copy}-hooks`, { recursive: true, force: true });

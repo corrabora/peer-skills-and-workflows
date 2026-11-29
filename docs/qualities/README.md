@@ -1,4 +1,29 @@
-# Repository quality rubrics
+# Repository quality guidance
+
+## Code placement
+
+Authored JavaScript and TypeScript follow the adopted
+[code-placement requirements](code-placement.md): `AW-CP-P1`–`AW-CP-P6`,
+`AW-CP-V1` and `AW-CP-V2`. Select these clauses alongside their applicable
+inherited parents, including for private implementation and executable scripts.
+The document owns their scope and local refinements.
+
+## Object design
+
+JavaScript and TypeScript object collaborations follow the adopted
+[object-design requirements](object-design.md): `AW-OD1`–`AW-OD7`. Select these
+local applications alongside their Structural Design parents. The document
+owns their scope; SD8 remains directly inherited.
+
+## Repository automation
+
+Repository verification tools and their npm, hook and CI entrypoints follow
+the adopted [automation requirements](repo-automation.md): `AW-RA1`–`AW-RA4`.
+Select these local applications alongside their named inherited parents for
+changes to verification execution, evidence capture and its consumption.
+The document owns their scope and assessment boundaries.
+
+## Skill authoring
 
 These rubrics turn the [skill authoring guidance](../skill-authoring-guidance.md)
 into assessable requirements for work on this repository's skills. They extend

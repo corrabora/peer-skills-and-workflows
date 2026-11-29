@@ -10,6 +10,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { generatePluginPayload, PAYLOAD_DIRECTORY, PAYLOAD_PARTS } from '../lib/plugin-payload.mjs';
 import { checkPluginPackage } from '../lib/plugin-package.mjs';
+import { registry, runCheckSuite } from '../../devops/scripts/lint.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'peer payload é-')));
@@ -18,11 +19,7 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 test('the complete gate rejects a payload that differs from its authoring sources', async (t) => {
   const payloadModule = await import('../lib/plugin-payload.mjs');
   assert.equal(typeof payloadModule.checkPluginPayload, 'function', 'the payload generator needs a read-only check');
-  assert.match(
-    fs.readFileSync(path.join(root, 'tools/verify.mjs'), 'utf8'),
-    /checkPluginPayload\(/,
-    'verify runs the payload check',
-  );
+  assert.equal(runCheckSuite(registry, ['--only=plugin-payload']), 0, 'the canonical gate executes payload parity');
   const cli = spawnSync(process.execPath, [path.join(root, 'tools/generate-plugin.mjs'), '--check'], {
     encoding: 'utf8',
   });

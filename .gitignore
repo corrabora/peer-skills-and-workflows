@@ -1,5 +1,7 @@
 # Local workflow settings and run records (see workflow/RECORDS.md); never staged.
 /.peer-skills-and-workflows/
+# Local verification captures; retained review evidence is copied into run records.
+/.verification-logs/
 # The development toolchain, installed from the root lock; shipped dependencies live in tools/vendor.
 /node_modules/
 # macOS Finder metadata; never staged.

@@ -80,8 +80,11 @@ function link(t, target, dest) {
 
 test('platform mappings reuse shared roots and separate workspace/run/task identities (simulated)', () => {
   for (const host of [
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     { platform: 'linux', env: { XDG_STATE_HOME: '/state' }, home: '/home/a' },
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     { platform: 'darwin', env: {}, home: '/Users/a' },
+    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
     { platform: 'win32', env: { LOCALAPPDATA: 'C:\\Local' }, home: 'C:\\Users\\a' },
   ]) {
     const p = host.platform === 'win32' ? path.win32 : path.posix;
@@ -270,6 +273,7 @@ test('a minimal installed-link package works unbound without ajv; bound missing 
     'tools/lib/paths.mjs',
     'tools/lib/bind.mjs',
     'tools/lib/git.mjs',
+    'tools/lib/json-members.mjs',
     'skills/peer-review/SKILL.md',
   ]) {
     const dest = path.join(pkg, name);
