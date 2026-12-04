@@ -1,11 +1,14 @@
 # Plan: Antigravity support
 
-Status: architectural direction accepted by the operator on 2026-11-29; planning
-complete for overview and Increment 1. Implementation has not started; this
-planning document supplies no implementation, commit or publication release.
-Increment 1 is specified in
-[01-portability-binding-and-harness.md](01-portability-binding-and-harness.md).
-Later increments are scoped below and need contract refinement before starting.
+Status: architectural direction accepted by the operator on 2026-11-29 (hybrid
+release-archive distribution accepted on 2026-12-04); Increment 1 delivered on
+commit `f995146b4e9ddf6f3ea89d77b9b951657af50e59`; Increment 2 is ready and
+specified in
+[02-native-plugin-marketplace-and-installer.md](02-native-plugin-marketplace-and-installer.md).
+This planning document supplies no implementation, commit or publication
+release. Increment 1 is documented in
+[01-portability-binding-and-harness.md](01-portability-binding-and-harness.md);
+Increment 3 remains scoped below and needs contract refinement before starting.
 
 ## Objective and scope
 
@@ -50,16 +53,19 @@ preserving existing Claude Code and Codex behavior and invariants.
   and Antigravity rather than creating duplicate symlinks in
   `~/.gemini/config/skills/` unless native verification shows an in-scope
   Antigravity surface does not read `~/.agents/skills`.
-- **Native plugin manifest without breaking Codex:** [tools/lib/plugin-package.mjs](../../../tools/lib/plugin-package.mjs)
-  forbids root `plugin.json` and `hooks/hooks.json` inside `plugins/peer` so
-  Codex continues loading `.codex-plugin/plugin.json` and neither host
-  double-loads hooks. Ship Antigravity's native manifest at
-  `.antigravity-plugin/plugin.json` inside `plugins/peer`, and ship an
-  Antigravity-specific marketplace catalog (for example
-  `.antigravity-plugin/marketplace.json`) without altering Codex's
+- **Native plugin manifest and hybrid release archive without breaking Codex:**
+  [tools/lib/plugin-package.mjs](../../../tools/lib/plugin-package.mjs) forbids
+  root `plugin.json` and `hooks/hooks.json` inside `plugins/peer` so Codex
+  continues loading `.codex-plugin/plugin.json` and no host double-loads hooks.
+  Ship Antigravity's native manifest at `.antigravity-plugin/plugin.json` inside
+  `plugins/peer` and build one deterministic, SHA-256-pinned release archive
+  (`peer-v<version>.zip`) from `plugins/peer`. Point every archive-capable
+  engine catalog (`.antigravity-plugin/marketplace.json`,
+  [.claude-plugin/marketplace.json](../../../.claude-plugin/marketplace.json)
+  and future archive-capable engines such as Copilot) at that shared HTTPS
+  release archive and digest, while keeping Codex's
   [.agents/plugins/marketplace.json](../../../.agents/plugins/marketplace.json)
-  or Claude's
-  [.claude-plugin/marketplace.json](../../../.claude-plugin/marketplace.json).
+  on `./plugins/peer` (Codex does not support archive sources).
 - **Auto-detecting linked installer with explicit override:** As supported
   engines grow, `node tools/install.mjs` auto-detects present engines by
   default (CLI on `PATH`, engine config directory present, or an existing
@@ -101,8 +107,8 @@ preserving existing Claude Code and Codex behavior and invariants.
 
 | Increment | Independent outcome | Readiness and dependencies |
 | --- | --- | --- |
-| [01: portability, binding and behavioral harness](01-portability-binding-and-harness.md) | Workflow skill descriptions, multi-engine peer companion policy, `GEMINI.md`/`.gemini/` binding discovery, and an opt-in `antigravity` adapter in `tests/skills/` | Ready; no dependency on other increments or `005-user-participant-defaults`. |
-| 02: native plugin, marketplace and linked installer detection | `.antigravity-plugin/plugin.json` in `plugins/peer`, Antigravity marketplace catalog, `agy plugin validate` and disposable Git install proof, plus auto-detecting `--engine` support in `tools/install.mjs` | Scoped; refine marketplace install/update behavior and overlap warnings before starting. Independent of Increment 1 code, though both update generated `plugins/peer`. |
+| [01: portability, binding and behavioral harness](01-portability-binding-and-harness.md) | Workflow skill descriptions, multi-engine peer companion policy, `GEMINI.md`/`.gemini/` binding discovery, and an opt-in `antigravity` adapter in `tests/skills/` | Delivered (`f995146b4e9ddf6f3ea89d77b9b951657af50e59`). |
+| [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Ready; builds on Increment 1's `plugins/peer` payload and [docs/installation.md](../../installation.md). |
 | 03: `successor` observer, capture and lifecycle hooks | Antigravity transcript observer (`transcript.jsonl` + `transcript_full.jsonl`), camelCase hook adapter, `plugins/peer/hooks.json` (verified ignored by Claude and Codex) and `~/.gemini/config/hooks.json` linked hook management | Scoped; depends on Increment 2's native plugin manifest and installer engine detection. Requires live `/compact`, subagent and hook-delivery verification before claiming support. |
 
 ## Whole-plan acceptance
@@ -118,10 +124,11 @@ preserving existing Claude Code and Codex behavior and invariants.
 3. `bind-agent-workflow` discovers `GEMINI.md` and Antigravity workspace
    customization roots, records updated workflow source digests, and documents
    Antigravity's linked-worktree sandbox behavior.
-4. `agy plugin validate --strict plugins/peer` and the Antigravity marketplace
-   catalog pass, isolated Antigravity plugin install/update/disable/remove work
-   end to end, and Claude Code and Codex plugin loading and hook isolation
-   remain intact.
+4. `agy plugin validate --strict` passes on `plugins/peer` and the deterministic
+   release archive, archive-backed catalogs for Antigravity and Claude Code
+   match the pinned archive URL and `sha256`, isolated Antigravity and Claude
+   Code archive install/update/disable/remove work end to end, and Codex's
+   Git-backed plugin loading and hook isolation remain intact.
 5. `tools/install.mjs` auto-detects present engines with transparent output and
    honors `--engine` overrides across `link`, `check` and `unlink`.
 6. `successor` observes Antigravity root transcripts without silent truncation,
