@@ -164,12 +164,21 @@ companion's questions, escalations and `worker_done` reach the host.
 
 - **Settings.** The host runs on its resolved `responsible-party` profile. The
   companion has no configuration role, and none is added; the resolver rejects
-  unknown roles. The PC applies peer-review's defaults to the host's resolved
-  profile: opposite engine, the selected engine's operator-configured model and
-  the host's effort or its supported equivalent. Recorded operator choices
-  override their respective fields; resolve the model for the selected engine.
-  If the PC cannot establish the requested values, it asks the operator before
-  dispatching the RP.
+  unknown roles. The PC resolves the companion's engine, model and effort from
+  the host's resolved profile by following
+  [peer-review's companion selection rules](../skills/peer-review/SKILL.md#establish-the-review):
+  explicit operator choices per field, then compatible `peer-companions` user
+  participant defaults when available for the host engine, then the
+  Claude/Codex engine fallback (with other unmapped host engines such as
+  Antigravity asking the operator), and then deriving any still-unsupplied
+  model and effort for the selected engine. If any required setting remains
+  unresolved or incompatible, the PC asks the operator before dispatching the
+  RP. When an unmapped host engine has no companion engine choice yet, that
+  valid engine choice is the sole dependency for local brief finalization
+  across any blocked draft, `state.md` and the closing reply (with unsupplied
+  model and effort derived once the engine is chosen); reserve live runtime
+  compatibility and Run checks for eventual dispatch rather than blocking local
+  finalization on them.
 - **Task.** The RP task also names the pairing entry, apart from the execution
   release, with its scope; the companion's requested settings and their source;
   and the pair record and scratch paths ([RECORDS.md](RECORDS.md#layout)).

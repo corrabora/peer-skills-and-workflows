@@ -27,14 +27,22 @@ repository's required behavioral proof.
 ## Running a suite
 
 The header of [run.mjs](run.mjs) documents commands and options. Give a run
-directory outside every checkout; the runner refuses one inside. Omitted model,
-effort and replicate count come from [defaults.json](defaults.json).
-The runner rejects unsupported efforts and model aliases such as `opus` before
-launch, rather than substituting a model.
+directory outside every checkout; the runner refuses one inside. Omitted model
+and effort come from [defaults.json](defaults.json) for standing engines
+(`claude` and `codex`), along with the default replicate count. Opt-in
+`antigravity` has no entry in `defaults.json`: pass explicit `--model <id>` and
+`--effort <level>`, and omit `--verbosity` (`antigravity` accepts no verbosity
+override). The runner rejects missing required options, unsupported efforts and
+model aliases such as `opus` before launch, rather than substituting a model.
 
 ```sh
-# Inspect the plan without launching or writing.
+# Inspect a standing-engine plan without launching or writing.
 node tests/skills/run.mjs run --suite clarify-artifact --engine claude \
+  --source-tree <tree-ish> --run-dir "<run directory>" --dry-run
+
+# Inspect an opt-in Antigravity plan (explicit full model id and effort, no --verbosity).
+node tests/skills/run.mjs run --suite clarify-artifact --engine antigravity \
+  --model gemini-4-neon --effort medium \
   --source-tree <tree-ish> --run-dir "<run directory>" --dry-run
 
 # Run each standing engine into the same directory.
@@ -60,14 +68,114 @@ committed. Checkout-specific Git environment variables are removed and temporary
 output stays within the attempt. The [engine adapters](lib/engines.mjs) own the
 exact launch arguments: Claude runs in print mode with an explicit tool
 allowlist and no delegation or MCP servers; Codex runs ephemerally in the
-`workspace-write` sandbox, ignoring user configuration.
+`workspace-write` sandbox, ignoring user configuration; Antigravity (`agy`,
+in [engine-antigravity.mjs](lib/engine-antigravity.mjs)) runs in headless
+`stream-json` print mode (`--print=<prompt>`) with `--sandbox` requested,
+`accept-edits`, `--add-dir` for the materialized source tree, and explicit
+`permissions.allow` / `permissions.deny` rules via `--settings` (allowing the
+safe read/git/node commands and denying `command(codex)`, `command(claude)`,
+`command(agy)` and `mcp(*)`).
+
+Antigravity harness limits and inspection rules:
+
+- **User configuration visibility, candidate provenance and signature limits:**
+  `agy` currently offers no equivalent of `--ignore-user-config`, so personal
+  `~/.agents/skills/` and `~/.gemini/config/` customizations remain visible to
+  live `agy` runs. To prevent a personal copy from earning candidate credit,
+  normalized `metadata-summary` `Read` evidence counts only when the path
+  resolves to the expected materialized candidate file (directly under the
+  materialized source root or through a candidate-owned workspace link or
+  non-stale skill-local alias). Matching paths that resolve to a foreign copy,
+  escape through a non-candidate link or cannot be resolved are recorded visibly
+  in `inspection.json` (`foreign` / `escaping` / `unresolved`) and never earn
+  body credit. Separately, automatic content-based skill body checks (such as
+  `run_command` or raw read output) match the skill's frontmatter `name:` line
+  and first heading; that signature alone cannot prove candidate skill identity
+  if a same-named personal copy exists on the host. For live review claims of
+  candidate skill coverage, check for same-named personal copies (or record
+  unresolved visibility) and require separate evidence of candidate identity and
+  body coverage before relying on a signature-only match, or report candidate
+  coverage as unverified; the automatic classifier and standing certification
+  rules stay unchanged.
+- **Metadata-only `read_file` summaries:** `agy` emits `read_file` results as
+  metadata summaries (`N lines, B bytes`) rather than raw file text. For both
+  skill reads and source reads, normalized `metadata-summary` body credit
+  requires a completed, successful step (`state: "DONE"`, no error) with a
+  recognized summary, starting at the beginning (`StartLine` absent or `1`,
+  `ByteOffset` absent or `0`), no `EndLine` limit, and summary line and byte counts
+  matching the resolved candidate file. Bounded head or mid-file reads, shorter
+  or contradictory extents, failed reads and unfinished (`ACTIVE`) steps are
+  preserved in inspection evidence without earning body credit.
+- **Terminal confinement (unverified):** Passing `--sandbox` requests
+  Antigravity's terminal sandbox, but the flag alone does not verify terminal
+  confinement. In live observation, terminal access to the materialized source
+  outside the workspace failed initially inside the sandbox, a retry succeeded,
+  and the agent reported running outside the sandbox while the trace did not
+  establish how that departure was authorized or enforced. Treat
+  sandbox-sensitive proof as inconclusive whenever a terminal departure cannot
+  be attributed.
+- **Advertised delegation and web tools and parent-trace limits:** The `agy`
+  `init` event still advertises built-in delegation and network/browser tool
+  classes (`invoke_subagent`, `define_subagent`, `run_workflow`,
+  `browser_subagent`, `send_message`, `search_web`, `read_url_content` and
+  browser actions); the launch `--settings` rules explicitly deny `mcp(*)` and
+  nested CLI commands, not those built-in tools. Advertised capability does not
+  establish successful use or enforcement, and the parent `trace.jsonl` records
+  only parent-level tool calls (reads performed inside a subagent or external
+  web fetches do not appear as parent `read_file` or `run_command` steps,
+  though workspace writes still appear in the filesystem diff). Where a proof
+  depends on a local, single-agent run, inspect the parent trace for delegation
+  or web tool calls, identify activity attributable to that run and report any
+  unresolved provenance when grading.
+- **Unreported `run_command` exits, headless guide-read grants, Apple `diff` temp behavior and pre-launch preparation limits:** A
+  `DONE` `run_command` envelope without an explicit `Command exited with code N.`
+  line (such as a backgrounded or canceled command) normalizes to
+  `exitCode: null` rather than `0`. In tested headless `agy 1.5.20`
+  (`--mode accept-edits`), reading the installed `orchestration` skill
+  (`~/.agents/skills/orchestration/SKILL.md`) via `read_file` required an
+  explicit `--add-dir` grant for that skill directory (containing only
+  `SKILL.md` and no `peer` skills); without that grant, headless `agy` returned
+  `status: "SUCCESS"` with an empty `response` and a recorded `denied_actions`
+  entry (`read_file`), which is an **incomplete** outcome rather than a
+  completed preparation or hold (scoped to the tested headless setup and
+  version). On macOS, Apple `diff` may attempt to create a temporary file in
+  a fixed system temporary directory during stdin (`diff -`) or
+  process-substitution (`diff <(...) <(...)`) comparisons even when `TMPDIR`
+  points into assigned scratch; under fixed-temp guards and existing Scratch
+  guidance, compare named files in assigned scratch rather than using stdin or
+  process-substitution `diff`. At the tested macOS, `/bin/zsh` and Claude
+  (`2.1.330`) scope under the amended Phase 01 coordinator preparation
+  instructions, two further
+  temporary-file behaviors were observed under a fixed-temp guard despite
+  scratch-directed `TMPDIR` and `CLAUDE_CODE_TMPDIR`: (a) Claude explicitly
+  passed `--out /tmp/pc-srccheck.json` to `tools/bind.mjs sources --compare`,
+  which the guard refused (`EPERM`), and recovered by running the source check
+  directly to stdout (or writing to a named file inside assigned scratch when
+  file output is needed); and (b) a zsh here-document (`cat >> ... <<'EOF'`)
+  failed with `can't create temp file for here document: operation not permitted`
+  (exact attempted path unemitted in trace, consistent with zsh's documented
+  `TMPPREFIX` default `/tmp/zsh` ignoring `TMPDIR`), and recovered via direct
+  `Edit` rather than a shell here-document (or named files in assigned
+  scratch). In live paired-RP coordinator trials prior to
+  the shared coordinator preparation rules in
+  [skills/plan-coordinator/SKILL.md](../../skills/plan-coordinator/SKILL.md)
+  and the Paired RP boundary in [workflow/ORCA.md](../../workflow/ORCA.md#paired-rp),
+  `agy 1.5.20` prepared resolved briefs without loading the orchestration guide
+  or listing unchecked Run readiness prerequisites ahead of launch, Codex
+  unmapped drafts could tie local finalization to live runtime checks, and
+  unguarded Claude Bash sessions could write temporary resolver files to fixed
+  `/tmp` paths despite `TMPDIR` pointing into assigned scratch; pre-launch
+  proof therefore verifies actual guide use, readiness wording,
+  local-finalization isolation and actual write destinations from retained
+  traces and controls rather than defaults alone.
 
 When the pinned source includes
 [Codex session instructions](../../docs/guidance/codex-session-instructions.txt),
 the Codex adapter reads them from that source and passes them as a per-invocation
 `developer_instructions` override. `run.json` and `command.json` retain the text,
 hashes and exact argument. An absent file is recorded as absent; an empty,
-unreadable or non-UTF-8 file stops launch. Claude receives no such argument.
+unreadable or non-UTF-8 file stops launch. Claude and Antigravity receive no
+such argument.
 The runner never edits user configuration.
 
 ### Verbosity and attestation
@@ -80,12 +188,15 @@ read as `engine-default`.
 | --- | --- | --- |
 | Claude | `--settings` with `outputStyle` | Any nonempty, case-sensitive style name |
 | Codex | `-c model_verbosity=…` | `low`, `medium`, `high` |
+| Antigravity | unsupported (`agy --help` documents none) | omit `--verbosity` (`engine-default` only) |
 
 Claude can silently resolve an unknown style to its default. When its init event
 includes `output_style`, the attempt records the effective style and its
 attestation source; otherwise effective verbosity is null. A mismatch is
-recorded rather than failed. Codex's event stream does not attest verbosity,
-model or effort; its launch arguments establish only what was requested.
+recorded rather than failed. Antigravity's `init` event attests `model` while
+leaving `effort` and `verbosity` unattested (`null`). Codex's event stream does
+not attest verbosity, model or effort; its launch arguments establish only what
+was requested.
 Fake-engine tests prove argument construction and recording, not whether a
 real engine honors a setting or produces shorter replies.
 

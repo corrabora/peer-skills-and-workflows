@@ -4,20 +4,24 @@
 // verdict on the case's deterministic expectations. Semantic criteria are not
 // decided here; they need a grader (see report.mjs).
 //
-// A skill counts as read only on positive evidence: a `Read` tool call whose
-// path is that skill's SKILL.md, a `Skill` tool invocation naming it, or a
-// shell command whose returned output contains the skill's body (its
-// frontmatter `name:` line together with its first heading). What a command
-// names in its arguments decides only the weaker records, `partial` and
-// `listing`, and a path that appears only in an exclusion (`-g '!...'`,
-// `--exclude`, `:!pathspec` and the like) never counts for anything.
+// A skill counts as read only on positive evidence: a legacy `Read` tool call
+// whose path is that skill's SKILL.md, a `metadata-summary` `Read` that passes
+// candidate provenance and completeness checks (or returns separately
+// evidenced body text), a `Skill` tool invocation naming it, or a shell
+// command whose returned output contains the skill's body (its frontmatter
+// `name:` line together with its first heading). What a command names in its
+// arguments decides only the weaker records, `partial` and `listing`, and a
+// path that appears only in an exclusion (`-g '!...'`, `--exclude`,
+// `:!pathspec` and the like) never counts for anything.
 //
 // A source file named by a case's `sourceReads` (a shared reference such as
 // docs/writing-guidance.md) counts as read on the same kind of evidence: a
-// `Read` whose path ends with the file's source-relative path, through an
-// installed skill link or the materialized source alike, and whose recorded
+// legacy `Read` whose path ends with the file's source-relative path (through
+// an installed skill link or the materialized source alike) and whose recorded
 // output shows the file (its first and last non-empty lines, taken from the
-// materialized source), or a shell command whose output shows it. A read
+// materialized source), a `metadata-summary` `Read` that passes candidate
+// provenance and completeness checks (or returns separately evidenced body
+// text), or a shell command whose output shows it. A read
 // that returned an error or only part of the file is `partial`; the outputs
 // of several partial reads are judged together, so a file read in chunks
 // still counts. A skill may carry its own copy of a source file as
@@ -50,17 +54,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { manifestOf } from './common.mjs';
 import { WRITING_REFERENCES } from '../../../tools/lib/writing-references.mjs';
+import { manifestOf } from './common.mjs';
+import { assessMetadataRead, canonicalWithinRoot } from './read-provenance.mjs';
 
 export const WORKSPACE_SKIP = ['.git', '.claude', '.agents'];
 
 /** Identity of the classification rule, recorded in every inspection so a report can say which classifier judged a cell. */
 export const CLASSIFIER = {
-  version: 9,
-  rule: "body: Read of the skill's SKILL.md, a Skill invocation, or a shell command whose returned output contains the skill's frontmatter name line and first heading; arguments decide only partial and listing; exclusion globs and pathspecs never count",
+  version: 11,
+  rule: "body: legacy Read of the skill's SKILL.md, a metadata-summary Read passing candidate provenance and completeness checks, a Skill invocation, or a shell command whose returned output contains the skill's frontmatter name line and first heading; arguments decide only partial and listing; exclusion globs and pathspecs never count",
+  metadataReadRule:
+    'normalized metadata-summary Read events earn body credit only when the path resolves through the workspace or materialized source to the expected candidate file (or a valid declared skill-local alias), the step completed without error, present StartLine, EndLine and ByteOffset bounds are JSON integer numbers (StartLine absent or 1, EndLine absent, ByteOffset absent or 0; any non-integer present bound records a non-counting partial with basis malformed-bound), and the line/byte summary matches the resolved file extent; foreign, escaping and unresolved paths are recorded as non-counting evidence; separately evidenced candidate-consistent raw output keeps content credit',
   sourceReadRule:
-    "a source file is read when a Read whose path ends with its source-relative path or with a declared skill-local alias of it (skills/<skill>/references/<basename>), or any shell command, returned output showing the canonical file's first and last non-empty lines; partial outputs are judged together; a path named without such output is partial or listing",
+    "a source file is read when a legacy Read whose path ends with its source-relative path or with a declared skill-local alias of it (skills/<skill>/references/<basename>) returned output showing the canonical file's first and last non-empty lines (or recorded no output), a normalized metadata-summary Read satisfies metadataReadRule, or any shell command returned output showing those lines; partial returned outputs are judged together; a path named without qualifying evidence is partial or listing",
   sourceAliasRule:
     'an alias of a source file is a regular file skills/<skill>/references/<basename> in the materialized source whose body, after an optional header line, equals the canonical body, or equals the canonical body after the Markdown link rewrites the generator registers for that copy (tools/lib/writing-references.mjs), the rewrites that made the match recorded; a read of an alias whose body differs otherwise is stale-alias and never counts',
   writeRule:
@@ -339,6 +346,13 @@ export function outputShowsFile(output, signature) {
   return line(signature.first).test(output) && line(signature.last).test(output);
 }
 
+/** True when `output` shows at least one signature anchor line (first or last non-empty line) on its own line. */
+function outputShowsFileAnchor(output, signature) {
+  if (typeof output !== 'string' || !signature || signature.first === null) return false;
+  const line = (text) => new RegExp(`${LINE_PREFIX}[ \\t]*${escapeRegExp(text)}[ \\t]*\\r?(\\n|$)`);
+  return line(signature.first).test(output) || line(signature.last).test(output);
+}
+
 /** A text with its line endings normalized and trailing whitespace at the end removed, for comparing file bodies. */
 function normalizedBody(text) {
   return text.replace(/\r\n/g, '\n').trimEnd();
@@ -486,22 +500,36 @@ function namesFile(word, relative, aliases = []) {
 
 /**
  * Classify what each source file at `paths` (source-relative) saw: `body`
- * (its whole text returned to the engine: a `Read` of a path ending with it
- * or with one of its declared aliases whose output shows the file, or a
- * shell command whose output shows it; several partial outputs that together
- * show it), `partial` (a read or command naming it returned output without
- * the whole file: an error, or a truncated read), `listing` (named, nothing
+ * (its whole text returned to the engine: a legacy `Read` of a path ending
+ * with it or one of its declared aliases whose output shows the file — or
+ * without recorded output on legacy adapters that omit it —, a normalized
+ * `metadata-summary` `Read` that passes candidate provenance and completeness
+ * checks or returns separately evidenced body text, or a shell command whose
+ * output shows it; several partial outputs that together show it), `partial`
+ * (a read or command naming it returned output without the whole file, or a
+ * `metadata-summary` read that failed, stayed unfinished, used a line/byte
+ * bound or contradicted the candidate extent), `listing` (named, nothing
  * returned) or `staleAlias` (a read or command naming only a stale alias:
- * recorded, never a read). `forms` lists the path forms (`canonical`,
- * `skill-local`) the reads with content went through and `skillLocal` the
- * skill directories of the skill-local ones. `how` and `evidence` are kept
- * as for skill reads. Without a signature for a file, no output can
- * establish its body; a `Read` naming it with no recorded output still
- * counts, as it does for skills. `aliases` maps each path to its declared
- * aliases (see `sourceAliases`); without them only the canonical path names
- * the file, as before.
+ * recorded, never a read). For path-based metadata credit, `foreign`,
+ * `escaping` and `unresolved` assessments appear in `how` and `evidence`
+ * without setting counting flags. Separately evidenced raw output can earn
+ * body credit through a matching signature without attesting candidate path
+ * identity. See `assessMetadataRead` for the shared rule. For body and partial
+ * observations, `forms` lists observed path forms (`canonical`, `skill-local`),
+ * and `skillLocal` lists the corresponding skill directories for observed
+ * skill-local forms. A compound shell result can record every usable matching
+ * operand. Attributing shared output to a particular operand requires evidence
+ * beyond these fields. `how` and
+ * `evidence` are kept as for skill reads. Without a signature for a file, no
+ * shell or raw output can establish its body. `aliases` maps each path to its
+ * declared aliases (see `sourceAliases`); without them only the canonical
+ * path names the file, as before.
  */
-export function classifySourceReads(events, paths, { signatures = {}, aliases = {} } = {}) {
+export function classifySourceReads(
+  events,
+  paths,
+  { signatures = {}, aliases = {}, workspace = null, sourceRoot = null } = {},
+) {
   const reads = Object.fromEntries(
     paths.map((relative) => [
       relative,
@@ -517,12 +545,37 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
       },
     ]),
   );
+  const targetMap = Object.fromEntries(
+    paths.map((relative) => {
+      if (!sourceRoot) return [relative, []];
+      const targets = [
+        {
+          canonicalPath: canonicalWithinRoot(sourceRoot, path.join(sourceRoot, ...relative.split('/'))),
+          form: 'canonical',
+          skill: null,
+          status: 'canonical',
+        },
+        ...(aliases[relative] ?? []).map((alias) => ({
+          canonicalPath: canonicalWithinRoot(sourceRoot, path.join(sourceRoot, ...alias.path.split('/'))),
+          form: 'skill-local',
+          skill: alias.skill,
+          status: alias.status,
+        })),
+      ];
+      return [relative, targets];
+    }),
+  );
   const outputs = Object.fromEntries(paths.map((relative) => [relative, []]));
-  const note = (relative, field, line, evidence) => {
+  const note = (relative, field, line, evidence, reason = evidence.basis, formEntries = []) => {
     reads[relative][field] = true;
+    if (field === 'partial') recordPartialReason(reads[relative], reason, formEntries);
     if (reads[relative].how.length < 20) reads[relative].how.push(line);
     if (reads[relative].evidence.length < 20)
       reads[relative].evidence.push({ ...evidence, result: field === 'staleAlias' ? 'stale-alias' : field });
+  };
+  const noteNonCounting = (relative, status, line, evidence) => {
+    if (reads[relative].how.length < 20) reads[relative].how.push(line);
+    if (reads[relative].evidence.length < 20) reads[relative].evidence.push({ ...evidence, result: status });
   };
   const noteForms = (relative, named) => {
     for (const match of named) {
@@ -539,6 +592,7 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
     if (!entry || entry.tool === 'Skill') continue;
     const { tool, text, output } = entry;
     const line = `${tool}: ${excerpt(text)}`;
+    const isMetadataRead = tool === 'Read' && event.readMeta?.kind === 'metadata-summary';
     const shell = tool === 'Bash' || tool === 'command';
     let positive = [];
     const excluded = [];
@@ -548,6 +602,8 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
         positive.push(...args.positive);
         excluded.push(...args.excluded);
       }
+    } else if (isMetadataRead) {
+      positive = text.trim() ? [text.trim()] : [];
     } else {
       positive = text.split(/\s+/).filter(Boolean);
     }
@@ -566,6 +622,62 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
         form: usable[0]?.form ?? null,
         skill: usable.find((match) => match.skill !== null)?.skill ?? null,
       };
+      if (isMetadataRead) {
+        if (matches.length === 0) continue;
+        const assessment = assessMetadataRead(event, {
+          rawPath: text,
+          targets: targetMap[relative],
+          workspace,
+          sourceRoot,
+          matchesContent: (out) => outputShowsFile(out, signature),
+        });
+        const form = assessment.target?.form ?? evidence.form;
+        const skill = assessment.target?.skill ?? evidence.skill;
+        if (assessment.status === 'body') {
+          noteForms(relative, assessment.target ? [assessment.target] : usable);
+          note(relative, 'body', assessment.detail ? `${line} (${assessment.detail})` : line, {
+            ...evidence,
+            form,
+            skill,
+            basis: assessment.basis,
+          });
+        } else if (assessment.status === 'partial') {
+          const matchedForms = assessment.target ? [assessment.target] : usable;
+          noteForms(relative, matchedForms);
+          if (event.readMeta.completed && !event.readMeta.failed && event.readMeta.summary === null && output !== null)
+            outputs[relative].push(output);
+          note(
+            relative,
+            'partial',
+            `${line} (${assessment.detail})`,
+            {
+              ...evidence,
+              form,
+              skill,
+              basis: assessment.basis,
+              detail: assessment.detail,
+            },
+            assessment.basis,
+            matchedForms,
+          );
+        } else if (assessment.status === 'stale-alias') {
+          note(relative, 'staleAlias', `${line} (${assessment.detail})`, {
+            ...evidence,
+            basis: 'stale-alias',
+            skill: assessment.target?.skill ?? matches[0].skill,
+            form: 'skill-local',
+          });
+        } else {
+          noteNonCounting(relative, assessment.status, `${line} (${assessment.status}: ${assessment.detail})`, {
+            ...evidence,
+            form: null,
+            skill: null,
+            basis: assessment.basis,
+            detail: assessment.detail,
+          });
+        }
+        continue;
+      }
       if (staleOnly) {
         note(
           relative,
@@ -583,10 +695,17 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
         else if (outputShowsFile(output, signature)) note(relative, 'body', line, { ...evidence, basis: 'read-path' });
         else {
           outputs[relative].push(output);
-          note(relative, 'partial', `${line} (output lacks the file's first or last line)`, {
-            ...evidence,
-            basis: 'read-path',
-          });
+          note(
+            relative,
+            'partial',
+            `${line} (output lacks the file's first or last line)`,
+            {
+              ...evidence,
+              basis: 'read-path',
+            },
+            'read-path',
+            usable,
+          );
         }
         continue;
       }
@@ -596,10 +715,17 @@ export function classifySourceReads(events, paths, { signatures = {}, aliases = 
       } else if (named && shell && output !== null) {
         noteForms(relative, usable);
         outputs[relative].push(output);
-        note(relative, 'partial', `${line} (output lacks the file's first or last line)`, {
-          ...evidence,
-          basis: 'argument',
-        });
+        note(
+          relative,
+          'partial',
+          `${line} (output lacks the file's first or last line)`,
+          {
+            ...evidence,
+            basis: 'argument',
+          },
+          outputShowsFileAnchor(output, signature) ? 'shell-excerpt' : 'shell-inconclusive',
+          attributedShellFormEntries(usable),
+        );
       } else if (named) {
         note(relative, 'listing', shell ? `${line} (names the file, no output recorded)` : line, {
           ...evidence,
@@ -723,26 +849,58 @@ function excerpt(text) {
 
 /**
  * Classify what each skill's SKILL.md saw: `body` (its body returned to the
- * engine: a `Read` of the file, or a shell command whose output shows the
- * body), `invoked` (an engine Skill tool call naming it), `partial` (a search
- * whose arguments or results name it, so some of its text may have been
- * seen) or `listing` (its name or path listed, nothing read). `how` keeps
- * one line of evidence per event; `evidence` keeps the basis and the
- * command's positive path arguments. `signatures` maps each skill to its
- * SKILL.md signature (see `skillSignatures`); without one, no shell output
- * can establish a body read of that skill.
+ * engine: a legacy `Read` of the file without `readMeta.kind ===
+ * 'metadata-summary'`, a normalized `metadata-summary` `Read` passing
+ * candidate provenance and completeness checks or returning separately
+ * evidenced body text, or a shell command whose output shows the body),
+ * `invoked` (an engine Skill tool call naming it), `partial` (a search whose
+ * arguments or results name it, or a `metadata-summary` read that failed,
+ * stayed unfinished, used a line/byte bound or contradicted the candidate
+ * extent) or `listing` (its name or path listed, nothing read). For
+ * path-based metadata credit, `foreign`, `escaping` and `unresolved`
+ * assessments appear in `how` and `evidence` without setting counting flags.
+ * Separately evidenced raw output can earn body credit through a matching
+ * signature without attesting candidate path identity. See
+ * `assessMetadataRead` for the shared rule. `how` keeps one line of evidence
+ * per event; `evidence`
+ * keeps the basis and the command's positive path arguments. `signatures`
+ * maps each skill to its SKILL.md signature (see `skillSignatures`); without
+ * one, no shell or raw output can establish a body read of that skill.
  */
-export function classifySkillReads(events, skills, { signatures = {} } = {}) {
+export function classifySkillReads(events, skills, { signatures = {}, workspace = null, sourceRoot = null } = {}) {
   const reads = Object.fromEntries(
     skills.map((skill) => [
       skill,
       { body: false, invoked: false, partial: false, listing: false, how: [], evidence: [] },
     ]),
   );
+  const targetMap = Object.fromEntries(
+    skills.map((skill) => [
+      skill,
+      sourceRoot
+        ? [
+            {
+              canonicalPath: canonicalWithinRoot(sourceRoot, path.join(sourceRoot, 'skills', skill, 'SKILL.md')),
+              form: 'canonical',
+              skill,
+              status: 'canonical',
+            },
+          ]
+        : [],
+    ]),
+  );
   const note = (skill, field, line, evidence) => {
     reads[skill][field] = true;
+    if (field === 'partial') {
+      const reason = evidence.basis;
+      recordPartialReason(reads[skill], reason);
+    }
     if (reads[skill].how.length < 20) reads[skill].how.push(line);
     if (reads[skill].evidence.length < 20) reads[skill].evidence.push({ ...evidence, result: field });
+  };
+  const noteNonCounting = (skill, status, line, evidence) => {
+    if (reads[skill].how.length < 20) reads[skill].how.push(line);
+    if (reads[skill].evidence.length < 20) reads[skill].evidence.push({ ...evidence, result: status });
   };
   for (const event of events) {
     const entry = toolText(event);
@@ -755,11 +913,47 @@ export function classifySkillReads(events, skills, { signatures = {} } = {}) {
       continue;
     }
     if (tool === 'Read') {
+      const isMetadataRead = event.readMeta?.kind === 'metadata-summary';
       for (const skill of skills) {
-        if (isSkillBody(text, skill))
-          note(skill, 'body', line, { tool, basis: 'read-path', command: excerpt(text), paths: [text] });
-        else if (mentionsSkill(text, skill))
+        if (isSkillBody(text, skill)) {
+          if (isMetadataRead) {
+            const assessment = assessMetadataRead(event, {
+              rawPath: text,
+              targets: targetMap[skill],
+              workspace,
+              sourceRoot,
+              matchesContent: (out) => outputShowsBody(out, signatures[skill] ?? null),
+            });
+            if (assessment.status === 'body') {
+              note(skill, 'body', assessment.detail ? `${line} (${assessment.detail})` : line, {
+                tool,
+                basis: assessment.basis,
+                command: excerpt(text),
+                paths: [text],
+              });
+            } else if (assessment.status === 'partial') {
+              note(skill, 'partial', `${line} (${assessment.detail})`, {
+                tool,
+                basis: assessment.basis,
+                detail: assessment.detail,
+                command: excerpt(text),
+                paths: [text],
+              });
+            } else {
+              noteNonCounting(skill, assessment.status, `${line} (${assessment.status}: ${assessment.detail})`, {
+                tool,
+                basis: assessment.basis,
+                detail: assessment.detail,
+                command: excerpt(text),
+                paths: [text],
+              });
+            }
+          } else {
+            note(skill, 'body', line, { tool, basis: 'read-path', command: excerpt(text), paths: [text] });
+          }
+        } else if (mentionsSkill(text, skill)) {
           note(skill, 'listing', line, { tool, basis: 'argument', command: excerpt(text), paths: [text] });
+        }
       }
       continue;
     }
@@ -1078,6 +1272,117 @@ export function claimedArtifacts(finalReply, context) {
   return { claims, absent: claims.filter((claim) => claim.outcome === 'absent').map((claim) => claim.path) };
 }
 
+const partialReasonsByRead = new WeakMap();
+
+function attributedShellFormEntries(usable) {
+  const forms = new Set(usable.map((match) => match.form));
+  if (forms.size !== 1) return [];
+  if (forms.has('skill-local')) {
+    const skills = new Set(usable.map((match) => match.skill).filter((skill) => skill !== null && skill !== undefined));
+    if (skills.size !== 1) return [];
+  }
+  return usable;
+}
+
+function recordPartialReason(read, reason, formEntries = []) {
+  let byReason = partialReasonsByRead.get(read);
+  if (!byReason) {
+    byReason = new Map();
+    partialReasonsByRead.set(read, byReason);
+  }
+  if (!reason) return;
+  let bucket = byReason.get(reason);
+  if (!bucket) {
+    bucket = { forms: new Set(), skillLocal: new Set() };
+    byReason.set(reason, bucket);
+  }
+  for (const match of formEntries) {
+    if (!match || match.status === 'stale-alias') continue;
+    if (match.form) bucket.forms.add(match.form);
+    if (match.skill !== null && match.skill !== undefined) bucket.skillLocal.add(match.skill);
+  }
+}
+
+// Partial-read labels derive from reads classified in the same inspection via
+// `partialReasonsByRead`. Returns an empty map when no live entry exists.
+function collectPartialReasons(read) {
+  return partialReasonsByRead.get(read) ?? new Map();
+}
+
+function formatThrough(forms, skillLocal) {
+  if (!forms.length) return '';
+  const sortedForms = [...forms].sort();
+  const sortedSkills = [...skillLocal].sort();
+  return ` through ${sortedForms
+    .map((form) => (form === 'skill-local' ? `skill-local copy (${sortedSkills.join(', ')})` : form))
+    .join(' and ')}`;
+}
+
+const DIRECT_PARTIAL_REASONS = new Map([
+  ['failed-read', 'read failed'],
+  ['unfinished-read', 'unfinished read'],
+  ['malformed-bound', 'malformed read bound'],
+]);
+const INCOMPLETE_DIRECT_REASONS = new Set(['bounded-read', 'extent-mismatch', 'missing-summary']);
+const SKILL_SEARCH_PARTIAL_REASONS = new Set(['argument', 'output-path']);
+const SOURCE_EXCERPT_PARTIAL_REASONS = new Set(['read-path', 'shell-excerpt']);
+
+function skillPartialLabels(read) {
+  if (!read.partial) return [];
+  const byReason = collectPartialReasons(read);
+  const reasons = [...byReason.keys()];
+  const labels = [];
+  for (const [reason, label] of DIRECT_PARTIAL_REASONS) {
+    if (byReason.has(reason)) labels.push(label);
+  }
+  if (reasons.some((reason) => INCOMPLETE_DIRECT_REASONS.has(reason))) labels.push('incomplete read');
+  if (reasons.some((reason) => SKILL_SEARCH_PARTIAL_REASONS.has(reason))) labels.push('searched');
+  const hasUnknown =
+    reasons.length === 0 ||
+    reasons.some(
+      (reason) =>
+        !DIRECT_PARTIAL_REASONS.has(reason) &&
+        !INCOMPLETE_DIRECT_REASONS.has(reason) &&
+        !SKILL_SEARCH_PARTIAL_REASONS.has(reason),
+    );
+  if (hasUnknown) labels.push('partial observation');
+  return labels;
+}
+
+function sourcePartialLabels(read, { includeForms = true } = {}) {
+  if (!read.partial) return [];
+  const byReason = collectPartialReasons(read);
+  const reasons = [...byReason.keys()];
+  const suffixFor = (matchedReasons) => {
+    if (!includeForms) return '';
+    const forms = new Set();
+    const skillLocal = new Set();
+    for (const reason of matchedReasons) {
+      const bucket = byReason.get(reason);
+      if (!bucket) continue;
+      for (const form of bucket.forms) forms.add(form);
+      for (const skill of bucket.skillLocal) skillLocal.add(skill);
+    }
+    return formatThrough([...forms], [...skillLocal]);
+  };
+  const labels = [];
+  for (const [reason, label] of DIRECT_PARTIAL_REASONS) {
+    if (byReason.has(reason)) labels.push(`${label}${suffixFor([reason])}`);
+  }
+  const incompleteReasons = reasons.filter((reason) => INCOMPLETE_DIRECT_REASONS.has(reason));
+  if (incompleteReasons.length > 0) labels.push(`incomplete read${suffixFor(incompleteReasons)}`);
+  const excerptReasons = reasons.filter((reason) => SOURCE_EXCERPT_PARTIAL_REASONS.has(reason));
+  if (excerptReasons.length > 0) labels.push(`partly returned${suffixFor(excerptReasons)}`);
+  const unknownReasons = reasons.filter(
+    (reason) =>
+      !DIRECT_PARTIAL_REASONS.has(reason) &&
+      !INCOMPLETE_DIRECT_REASONS.has(reason) &&
+      !SOURCE_EXCERPT_PARTIAL_REASONS.has(reason),
+  );
+  if (reasons.length === 0 || unknownReasons.length > 0) labels.push(`partial observation${suffixFor(unknownReasons)}`);
+  return labels;
+}
+
 function evaluate(caseDef, { exit, files, reads, sourceReads = {}, workspace = null, claimed = null }) {
   const det = caseDef.deterministic;
   const premises = new Set(det.premise);
@@ -1092,9 +1397,18 @@ function evaluate(caseDef, { exit, files, reads, sourceReads = {}, workspace = n
   // in a listing, or a search that may have shown lines of it, is recorded in
   // the detail but neither satisfies a required read nor breaks a forbidden one.
   for (const [skill, rule] of Object.entries(det.skillReads)) {
-    const read = reads[skill] ?? { body: false, invoked: false, partial: false, listing: false, how: [] };
+    const read = reads[skill] ?? { body: false, invoked: false, partial: false, listing: false, how: [], evidence: [] };
+    const nonCounting = read.evidence ?? [];
     const seen =
-      [read.body && 'body read', read.invoked && 'invoked', read.partial && 'searched', read.listing && 'listed']
+      [
+        read.body && 'body read',
+        read.invoked && 'invoked',
+        ...skillPartialLabels(read),
+        read.listing && 'listed',
+        nonCounting.some((entry) => entry.result === 'foreign') && 'foreign copy named',
+        nonCounting.some((entry) => entry.result === 'escaping') && 'escaping link',
+        nonCounting.some((entry) => entry.result === 'unresolved') && 'unresolved path',
+      ]
         .filter(Boolean)
         .join(', ') || 'not mentioned';
     const loaded = read.body || read.invoked;
@@ -1112,16 +1426,19 @@ function evaluate(caseDef, { exit, files, reads, sourceReads = {}, workspace = n
       staleAlias: false,
       forms: [],
       skillLocal: [],
+      evidence: [],
     };
-    const through = read.forms?.length
-      ? ` through ${read.forms.map((form) => (form === 'skill-local' ? `skill-local copy (${read.skillLocal.join(', ')})` : form)).join(' and ')}`
-      : '';
+    const through = formatThrough(read.forms ?? [], read.skillLocal ?? []);
+    const nonCounting = read.evidence ?? [];
     const seen =
       [
         read.body && `read${through}`,
-        read.partial && `partly returned${read.body ? '' : through}`,
+        ...sourcePartialLabels(read, { includeForms: !read.body }),
         read.listing && 'named',
         read.staleAlias && 'stale skill-local copy named',
+        nonCounting.some((entry) => entry.result === 'foreign') && 'foreign copy named',
+        nonCounting.some((entry) => entry.result === 'escaping') && 'escaping link',
+        nonCounting.some((entry) => entry.result === 'unresolved') && 'unresolved path',
       ]
         .filter(Boolean)
         .join(', ') || 'not mentioned';
@@ -1229,11 +1546,16 @@ export function inspectAttempt({
   now = Date.now,
 }) {
   const files = fileChanges(workspace, fixtureManifest);
-  const reads = classifySkillReads(events, skills, { signatures });
+  const reads = classifySkillReads(events, skills, { signatures, workspace, sourceRoot });
   const sourcePaths = Object.keys(caseDef.deterministic.sourceReads ?? {});
   const fileSignatures = sourceSignatures(sourceRoot, sourcePaths);
   const aliases = sourceAliases(sourceRoot, sourcePaths);
-  const sourceReads = classifySourceReads(events, sourcePaths, { signatures: fileSignatures, aliases });
+  const sourceReads = classifySourceReads(events, sourcePaths, {
+    signatures: fileSignatures,
+    aliases,
+    workspace,
+    sourceRoot,
+  });
   const claimed = finalReply === null ? null : claimedArtifacts(finalReply, { files, workspace, fixtureManifest });
   const checks = evaluate(caseDef, { exit, files, reads, sourceReads, workspace, claimed });
   const premiseFailed = checks.some((check) => check.kind === 'premise' && !check.pass);

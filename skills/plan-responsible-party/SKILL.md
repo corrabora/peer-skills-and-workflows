@@ -1,6 +1,6 @@
 ---
 name: plan-responsible-party
-description: Implement one plan phase, one authorized correction batch, or the final landing commit as the implementation's only writer, alone or paired when the operator directs, in a supervised Orca task, returning a candidate with verification evidence. Use when dispatched as the responsible party by a plan coordinator, in Claude or Codex.
+description: Implement one plan phase, one authorized correction batch, or the final landing commit as the implementation's only writer, alone or paired when the operator directs, in a supervised Orca task, returning a candidate with verification evidence. Use when dispatched as the responsible party by a plan coordinator.
 ---
 
 # Plan responsible party

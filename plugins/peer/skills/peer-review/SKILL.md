@@ -68,17 +68,34 @@ real Orca workers; an inline second assessment is not an independent peer.
 Reuse the caller's Run when it owns one, otherwise establish the review's Run
 under that guide without taking another coordinator's ownership.
 
-Default to the opposite engine: a Codex host launches Claude; a Claude host
-launches Codex. Use the selected engine's operator-configured model unless the
-operator specifies another. Match the host's reasoning effort, using the
-supported equivalent when labels differ. Explicit engine, model or effort
-choices override their respective defaults; same-engine review is valid.
+Resolve the companion's engine, model and effort per field in this order
+(same-engine review is valid):
+
+1. **Explicit operator choices** apply to whichever fields the operator named.
+2. **User participant defaults (`peer-companions`)** apply to remaining
+   unspecified fields only when user participant defaults configuration is
+   available and supplies an entry for the host engine. If an explicit operator
+   engine choice overrides the mapped engine, discard mapped model and effort
+   values that are incompatible with the chosen engine rather than carrying
+   them over.
+3. **Engine fallback when engine is still unspecified:** a Codex host defaults
+   to Claude and a Claude host defaults to Codex. Any other host engine without
+   a `peer-companions` entry (such as Antigravity) has no implicit opposite
+   engine: ask the operator for the companion choice rather than guessing.
+4. **Model and effort after any valid engine is established** (whether from an
+   explicit operator engine choice, a `peer-companions` entry or the
+   Claude/Codex fallback): fill an unsupplied model from the selected engine's
+   operator-configured model in that engine's runtime configuration, and fill
+   an unsupplied effort from the host's reasoning effort (or its supported
+   equivalent when labels differ).
+
 Obtain current launch settings and supported values from the runtime and engine
-configuration. If the opposite engine, host effort or equivalent setting cannot
-be established, report that specific gap and ask for the missing choice rather
-than guessing. Record requested and observed engine, model and effort; a launch
-mismatch or unobservable effective setting needs disposition before relying on
-the review, not a silent substitution or duplicate launch.
+configuration. If any required field (engine, model, host effort or a
+compatible equivalent) remains unresolved or incompatible, report that specific
+gap and ask the operator for the missing choice rather than guessing. Record
+requested and observed engine, model and effort; a launch mismatch or
+unobservable effective setting needs disposition before relying on the review,
+not a silent substitution or duplicate launch.
 
 Give both peers the same identifiable snapshot of the work and supporting
 sources. For work without a durable revision, save a copy or manifest with

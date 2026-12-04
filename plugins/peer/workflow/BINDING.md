@@ -28,7 +28,7 @@ authorized work; they neither weaken a project requirement nor become one for
 other developers. Worker profiles remain execution settings, separate from
 quality-profiles ([ORCA.md](ORCA.md#configuration)).
 
-No adoption step adds root `AGENTS.md` or `CLAUDE.md` instructions, a
+No adoption step adds root `AGENTS.md`, `CLAUDE.md` or `GEMINI.md` instructions, a
 contribution policy, CI integration, a tracked binding page, a shared ignore
 edit or the removal of repository or personal skills. Tracked quality
 configuration and extensions change only through their own authorized
@@ -507,9 +507,11 @@ relocation or untracking, or forgoing adoption. Conflicting ignore rules
 require authorized project-policy resolution, or forgoing adoption. For an
 ordinary access failure, the operator repairs access or the path, then retries.
 One common cause of `unwritable` is an engine sandbox that keeps Git metadata read-only (Codex's
-workspace-write sandbox does); the operator then runs the same `exclude`
-command once from an ordinary shell and repeats the binding, which finds the
-rule in place.
+workspace-write sandbox does). In Antigravity, terminal restrictions could explain an observed
+linked-worktree Git metadata denial outside the workspace, though Antigravity terminal confinement
+remains unverified. After an actual access failure in either environment, the operator runs the same
+`exclude` command once from an ordinary shell (or outside the sandbox) and repeats the binding,
+which finds the rule in place.
 
 The coordinator resolves machine-local scratch with `tools/resolve.mjs` before
 scratch-dependent work. A failure at that stage blocks that work; scratch

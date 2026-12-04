@@ -219,7 +219,13 @@ inside the checkout, and creates nothing.
   scratch instead: a private copy of the pinned tree, checked against the tree
   ID, or a separate worktree outside the checkout where a copy does not
   suffice. Git refs, stashes and configuration stay protected
-  ([PROCESS.md](PROCESS.md#roles)).
+  ([PROCESS.md](PROCESS.md#roles)). When temporary files must stay in assigned
+  scratch, state any unsafe dependency—including a command or shell construct
+  that may implicitly allocate system temporary files—before using it, and use
+  a method that keeps its output in assigned scratch, such as comparing named
+  files in assigned scratch or an in-process comparison rather than stdin or
+  process-substitution comparisons. If no such method is available, report the
+  dependency and stop the affected operation.
 - **RP.** The RP's authorized implementation, staging and the binding's
   verification commands run in its assigned worktree; everything else it
   writes, including those commands' temporary output, goes to scratch.

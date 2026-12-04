@@ -12,6 +12,7 @@ import { canonical, canonicalLocation, isWithin } from '../../../tools/lib/paths
 import { isoNow, ordinal, packageRoot, readJson, writeJson } from './common.mjs';
 import {
   ENGINE_DEFAULT_VERBOSITY,
+  ENGINES,
   codexSessionInstruction,
   sessionInstructionFor,
   validateSettings,
@@ -197,6 +198,7 @@ export function planRun({
           verbosity: verbosityRecord,
           executables,
           sessionInstruction,
+          prompt: caseDef.prompt,
         }),
       });
     }
@@ -273,7 +275,7 @@ export function describePlan(plan) {
       attemptDir: cell.attemptDir,
       cwd: cell.plan.cwd,
       argv: cell.plan.argv,
-      promptOnStdin: cell.plan.promptFile,
+      promptOnStdin: cell.plan.promptOnStdin ? cell.plan.promptFile : null,
       verbosity: { requested: cell.plan.verbosity.requested, argv: cell.plan.verbosity.argv },
       expectations: expectationsOf(cell.caseDef),
       premise: cell.caseDef.deterministic.premise,
@@ -441,7 +443,8 @@ export function retryCell({
 }) {
   const { location, existing } = resolveRunDir(runDir);
   if (!existing) throw new Error(`${location} holds no run`);
-  const match = /^([a-z0-9-]+)\/(claude|codex)\/(\d{3})$/.exec(cell ?? '');
+  const enginePattern = Object.keys(ENGINES).join('|');
+  const match = new RegExp(`^([a-z0-9-]+)\\/(${enginePattern})\\/(\\d{3})$`).exec(cell ?? '');
   if (!match)
     throw new Error(
       `cell must be <case>/<engine>/<replicate>, for example purpose-unsettled/claude/001; got '${cell}'`,

@@ -311,3 +311,100 @@ test('an attempt without its workspace or trace is reported and the others still
   });
   assert.equal(cli.status, 0, cli.stderr);
 });
+
+test('reinspection and reporting distinguish archived classifier version 10 from version 11 strict bound typing', () => {
+  const v10SuitesRoot = path.join(scratch, 'suites-v10');
+  makeSuite(v10SuitesRoot, 'bound-lineage', [
+    {
+      id: 'string-start',
+      directive: { readSkills: ['clarify-artifact'], reply: 'Which reader?' },
+      deterministic: {
+        exit: 0,
+        skillReads: { 'clarify-artifact': 'required' },
+        premise: ['skillReads.clarify-artifact'],
+        writes: { allowed: [] },
+      },
+      semantic: [],
+    },
+  ]);
+
+  const v10RunDir = path.join(scratch, 'run-v10-to-v11');
+  executeRun(
+    planRun({
+      suiteName: 'bound-lineage',
+      suitesRoot: v10SuitesRoot,
+      engine: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'medium',
+      replicates: 1,
+      source: { dir: source },
+      runDir: v10RunDir,
+      executables: fakeExecutables,
+      timeoutSeconds: 60,
+    }),
+    { out: quiet },
+  );
+
+  const cell = path.join(v10RunDir, 'attempts', 'string-start', 'antigravity', '001');
+  const tracePath = path.join(cell, 'trace.jsonl');
+  const trace = fs.readFileSync(tracePath, 'utf8');
+  assert.match(trace, /"StartLine":1/, 'fake engine recorded numeric StartLine before simulating v10 trace');
+  fs.writeFileSync(tracePath, trace.replaceAll('"StartLine":1', '"StartLine":"1"'));
+
+  // Simulate an archived version 10 inspection that granted whole-file credit to coercible "1".
+  const originalInspection = readJson(path.join(cell, 'inspection.json'));
+  const v10Inspection = {
+    ...originalInspection,
+    classifier: { ...originalInspection.classifier, version: 10 },
+    verdict: 'pass',
+  };
+  writeJson(path.join(cell, 'inspection.json'), v10Inspection);
+  const originalAttempt = readJson(path.join(cell, 'attempt.json'));
+  const v10Attempt = {
+    ...originalAttempt,
+    classifier: { ...originalAttempt.classifier, version: 10 },
+    verdict: 'pass',
+  };
+  writeJson(path.join(cell, 'attempt.json'), v10Attempt);
+
+  const { outcomes } = reinspectRun({ runDir: v10RunDir, out: quiet });
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].ok, true);
+  assert.equal(outcomes[0].before.verdict, 'pass');
+  assert.equal(outcomes[0].after.verdict, 'premise-not-met');
+  assert.deepEqual(outcomes[0].kept, { inspection: 'inspection.001.json', attempt: 'attempt.001.json' });
+
+  // Archived version 10 records remain preserved untouched with their original version and verdict.
+  const archivedInspection = readJson(path.join(cell, 'inspection.001.json'));
+  const archivedAttempt = readJson(path.join(cell, 'attempt.001.json'));
+  assert.equal(archivedInspection.classifier.version, 10);
+  assert.equal(archivedInspection.verdict, 'pass');
+  assert.equal(archivedAttempt.classifier.version, 10);
+  assert.equal(archivedAttempt.verdict, 'pass');
+
+  // New inspection records version 11, strict integer typing in metadataReadRule, and malformed-bound basis.
+  const updatedInspection = readJson(path.join(cell, 'inspection.json'));
+  const updatedAttempt = readJson(path.join(cell, 'attempt.json'));
+  assert.equal(CLASSIFIER.version, 11);
+  assert.equal(updatedInspection.classifier.version, 11);
+  assert.match(updatedInspection.classifier.metadataReadRule, /integer numbers/);
+  assert.match(updatedInspection.classifier.metadataReadRule, /malformed-bound/);
+  assert.equal(updatedInspection.verdict, 'premise-not-met');
+  assert.equal(updatedInspection.skillReads['clarify-artifact'].evidence[0].basis, 'malformed-bound');
+  assert.equal(updatedInspection.previous[0].file, 'inspection.001.json');
+  assert.equal(updatedInspection.previous[0].classifier.version, 10);
+  assert.equal(updatedAttempt.classifier.version, 11);
+  assert.equal(updatedAttempt.previous[0].classifier.version, 10);
+
+  // Report reflects both current classifier 11 and archived classifier 10.
+  const report = buildReport({ runDir: v10RunDir, standingEngines: ['antigravity'], replicates: 1 });
+  const reportedCell = report.cases[0].engines.antigravity.cells[0];
+  assert.equal(reportedCell.deterministic.verdict, 'premise-not-met');
+  assert.equal(reportedCell.deterministic.classifier.version, 11);
+  assert.deepEqual(
+    reportedCell.deterministic.previous.map((entry) => [entry.file, entry.classifier, entry.verdict]),
+    [['inspection.001.json', 10, 'pass']],
+  );
+  const markdown = renderReport(report);
+  assert.match(markdown, /classifier 11; earlier: inspection\.001\.json \(classifier 10, pass\)/);
+});

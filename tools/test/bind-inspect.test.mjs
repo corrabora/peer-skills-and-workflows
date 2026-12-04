@@ -67,6 +67,34 @@ test('newly added, uncommitted guidance is found by discovery; ignored files are
   assert.ok(!found.some((c) => c.path === 'secret.md'));
 });
 
+test('discovery finds GEMINI.md and Antigravity workspace customization roots under instructions', () => {
+  const dir = repository('antigravity-guidance', {
+    'GEMINI.md': '# Root Gemini rules\n',
+    'packages/app/GEMINI.md': '# Nested Gemini rules\n',
+    '.gemini/settings.json': '{}\n',
+    '.agent/skills/local/SKILL.md': '# Local\n',
+    '_agents/rules.md': '# Rules\n',
+    '_agent/notes.md': '# Notes\n',
+    '.gitignore': '.gemini/ignored.json\n',
+  });
+  write(dir, { '.gemini/ignored.json': '{}\n' });
+  const { candidates: found, complete, errors } = discoverCandidates(dir);
+  assert.equal(complete, true);
+  assert.deepEqual(errors, []);
+  const byPath = Object.fromEntries(found.map((c) => [c.path, c.category]));
+  for (const expected of [
+    'GEMINI.md',
+    'packages/app/GEMINI.md',
+    '.gemini/settings.json',
+    '.agent/skills/local/SKILL.md',
+    '_agents/rules.md',
+    '_agent/notes.md',
+  ]) {
+    assert.equal(byPath[expected], 'instructions', `expected ${expected} under instructions`);
+  }
+  assert.ok(!('.gemini/ignored.json' in byPath), 'ignored files stay excluded');
+});
+
 test('a repository without commits and a fresh clone are inspected without local state', () => {
   const empty = repository('empty');
   const facts = checkoutFacts(empty);

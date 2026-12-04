@@ -54,9 +54,13 @@ Ask to “implement this with a peer” for
 alternate checks and implementation on shared work until both assess the result
 as complete. Non-executable work uses explicit inspection conditions.
 
-The peer skills need Orca, but no plan or workflow binding. By default the
-companion uses the opposite engine at equal or equivalent reasoning effort;
-explicit operator choices override those defaults. Peer agreement preserves
+The peer skills need Orca, but no plan or workflow binding. Companion selection
+follows [peer-review's field precedence](skills/peer-review/SKILL.md#establish-the-review):
+explicit operator choices per field, then compatible `peer-companions` user
+participant defaults when available, then Claude↔Codex fallback (while other
+unmapped host engines such as Antigravity ask the operator rather than
+guessing), deriving any still-unsupplied model and effort for the chosen
+engine. Peer agreement preserves
 existing execution, publication and formal review gates. The skills own their
 protocol; [acceptance scenarios](tests/skills/scenarios) exercise
 its boundaries.

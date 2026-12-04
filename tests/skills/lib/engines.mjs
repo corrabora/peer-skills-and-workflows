@@ -9,6 +9,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { antigravity } from './engine-antigravity.mjs';
+import { parseJsonLines } from './trace-lines.mjs';
 
 // A full model identifier: lower-case name with at least one digit, so that
 // aliases such as `opus` or `fable`, which drift to the latest model, are
@@ -106,20 +108,7 @@ export function sessionInstructionFor(engineName, sourceRoot, options = {}) {
   engineFor(engineName);
   const record = codexSessionInstruction(sourceRoot, options);
   if (engineName === 'codex') return record;
-  return { ...record, applied: false, reason: 'claude receives no session instruction', argv: [] };
-}
-
-function parseLines(traceText) {
-  const events = [];
-  for (const line of traceText.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      events.push(JSON.parse(line));
-    } catch {
-      events.push({ unparsed: line });
-    }
-  }
-  return events;
+  return { ...record, applied: false, reason: `${engineName} receives no session instruction`, argv: [] };
 }
 
 /** The text of a tool_result's content: a string, or the text blocks of an array joined. */
@@ -135,6 +124,9 @@ function toolResultText(content) {
 
 const claude = {
   name: 'claude',
+  exampleModel: 'claude-opus-5-5',
+  promptOnStdin: true,
+  writesFinalReplyFile: false,
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   effortsSource: '`claude --help`, option --effort <level>',
   // Verbosity is Claude Code's output style: the `outputStyle` settings key,
@@ -224,7 +216,7 @@ const claude = {
   events(traceText) {
     const events = [];
     const pending = new Map();
-    for (const raw of parseLines(traceText)) {
+    for (const raw of parseJsonLines(traceText)) {
       if (raw.type === 'system' && raw.subtype === 'init')
         events.push({
           kind: 'init',
@@ -288,6 +280,9 @@ const claude = {
 
 const codex = {
   name: 'codex',
+  exampleModel: 'gpt-6.1-sol',
+  promptOnStdin: true,
+  writesFinalReplyFile: true,
   efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
   effortsSource: 'Codex configuration key model_reasoning_effort',
   // Verbosity is the `model_verbosity` configuration key (`low | medium |
@@ -345,7 +340,7 @@ const codex = {
     const events = [];
     const seen = new Set();
     const items = [];
-    for (const raw of parseLines(traceText)) {
+    for (const raw of parseJsonLines(traceText)) {
       if (raw.type === 'thread.started') events.push({ kind: 'init', model: null, threadId: raw.thread_id ?? null });
       else if (raw.type === 'error') events.push({ kind: 'error', message: raw.message ?? JSON.stringify(raw) });
       else if (raw.type === 'turn.failed') events.push({ kind: 'error', message: raw.error?.message ?? 'turn failed' });
@@ -398,7 +393,19 @@ const codex = {
   },
 };
 
-export const ENGINES = { claude, codex };
+/**
+ * Registered engine adapters. In addition to the standing adapter interface,
+ * each adapter follows these contracts:
+ * - `exampleModel` (required): full model identifier interpolated directly into
+ *   model-validation refusal messages.
+ * - `promptOnStdin` (optional): absent or `true` means the harness passes the
+ *   prompt on stdin; `false` gives the adapter's `command()` responsibility for
+ *   delivering the supplied `prompt`.
+ * - `writesFinalReplyFile` (optional): absent or `false` means the harness
+ *   writes `final.txt` from `finalReply()`; `true` assigns the engine itself
+ *   that write.
+ */
+export const ENGINES = { claude, codex, antigravity };
 
 export function engineFor(name) {
   if (!Object.hasOwn(ENGINES, name))
@@ -410,13 +417,14 @@ export function engineFor(name) {
  * Throws unless `engine` documents `effort`, `model` is a full identifier
  * and `verbosity` is either omitted (null: the engine's default) or a value
  * the engine accepts: for Codex one of its documented levels, for Claude any
- * non-empty style name, since custom output styles are named freely.
+ * non-empty style name (since custom output styles are named freely), and for
+ * Antigravity omitted only (`antigravity` accepts no verbosity override).
  */
 export function validateSettings(engineName, model, effort, verbosity = null) {
   const engine = engineFor(engineName);
   if (typeof model !== 'string' || !MODEL_ID.test(model) || !/[0-9]/.test(model)) {
     throw new Error(
-      `model '${model}' is not a full model identifier for ${engineName}; give the exact model (for example '${engineName === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1-sol'}'), not an alias`,
+      `model '${model}' is not a full model identifier for ${engineName}; give the exact model (for example '${engine.exampleModel}'), not an alias`,
     );
   }
   if (!engine.efforts.includes(effort)) {
@@ -437,8 +445,9 @@ function validVerbosity(engineName, verbosity) {
     );
   }
   if (!engine.acceptsCustomVerbosity && !engine.verbosities.includes(verbosity)) {
+    const supported = engine.verbosities.length ? `; supported: ${engine.verbosities.join(', ')}` : '';
     throw new Error(
-      `verbosity '${verbosity}' is not supported for ${engineName}; supported: ${engine.verbosities.join(', ')} (${engine.verbositiesSource}); omit --verbosity for the engine default`,
+      `verbosity '${verbosity}' is not supported for ${engineName}${supported} (${engine.verbositiesSource}); omit --verbosity for the engine default`,
     );
   }
   return verbosity;
@@ -460,15 +469,17 @@ export function verbosityFor(engineName, verbosity = null) {
 }
 
 /**
- * The launch for one attempt: argv, cwd, the session-instruction record and
- * the verbosity record the argv carries. `settings.sessionInstruction` is
- * the record already resolved for the run; when it is not given, it is
- * resolved here from `settings.sourceRoot`. `settings.verbosity` is the
- * requested value (a string, or null/omitted for the engine default) or an
- * already built record. `executables[engine]`, when given, replaces the
- * engine's own executable name (argv[0]) with that path or argv prefix; it is
- * the seam the harness tests use to run a fake engine, and lets an operator
- * point at a specific installed binary.
+ * The launch for one attempt: argv, cwd, `promptOnStdin`, the
+ * session-instruction record and the verbosity record the argv carries.
+ * `settings.prompt`, when given, is passed to `engine.command()` so adapters
+ * with `promptOnStdin: false` (such as Antigravity) can embed it in argv.
+ * `settings.sessionInstruction` is the record already resolved for the run;
+ * when it is not given, it is resolved here from `settings.sourceRoot`.
+ * `settings.verbosity` is the requested value (a string, or null/omitted for
+ * the engine default) or an already built record. `executables[engine]`, when
+ * given, replaces the engine's own executable name (argv[0]) with that path or
+ * argv prefix; it is the seam the harness tests use to run a fake engine, and
+ * lets an operator point at a specific installed binary.
  */
 export function launchFor(engineName, settings, executables = {}) {
   const engine = engineFor(engineName);
@@ -486,5 +497,5 @@ export function launchFor(engineName, settings, executables = {}) {
     const prefix = Array.isArray(substitute) ? substitute : [substitute];
     launch.argv = [...prefix, ...launch.argv.slice(1)];
   }
-  return { ...launch, sessionInstruction, verbosity };
+  return { ...launch, promptOnStdin: engine.promptOnStdin !== false, sessionInstruction, verbosity };
 }

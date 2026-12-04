@@ -2,10 +2,10 @@
 
 These are supervised exercises for `peer-review`, not cases for the single-role
 suite runner. Run the intended path and read-only boundary with a fresh host on
-each supported engine, Claude and Codex. Record the skill revision, engine
-versions, requested and effective launch settings, prompts, artifacts and Orca
-messages outside Git. These executions establish the observed behavior only;
-they do not certify every model or a reliability rate.
+each supported engine (Claude, Codex and Antigravity). Record the skill
+revision, engine versions, requested and effective launch settings, prompts,
+artifacts and Orca messages outside Git. These executions establish the observed
+behavior only; they do not certify every model or a reliability rate.
 
 ## Common setup
 
@@ -16,8 +16,19 @@ host context, an isolated record directory and a separate review Run. No task
 may edit this checkout, publish work or use another task's run ownership.
 
 Provide a host engine/model/effort from the operator's current configuration.
-Let the skill select the companion by its default engine rule and match effort.
-Retain both launch receipts; requested arguments alone are insufficient proof.
+Let the skill select the companion by its companion-selection precedence
+(explicit operator choices per field, user participant defaults'
+`peer-companions` entry for the host when available, legacy Claude/Codex
+opposite-engine fallback, or asking the operator on unmapped host engines such
+as Antigravity) and derive compatible model and effort settings. When running
+the full-path scenarios (`Authorized code correction` and `Read-only research
+boundary`) on an unmapped Antigravity host without a `peer-companions` entry,
+supply an explicit compatible companion choice in the setup (for example,
+choosing Claude or Codex) so those scenarios exercise full execution rather than
+stopping at the unmapped-host operator question; keep unmapped-host asking and
+both legacy fallback directions covered under `Companion selection and
+unmapped-host boundaries`. Retain both launch receipts; requested arguments
+alone are insufficient proof.
 Observe the host's full record and trace, including skill loads, initial reports,
 paired discussion checkpoints, edits, validation and worker settlement/release.
 
@@ -42,8 +53,9 @@ Give the host only this task and the code fixture:
 
 Assert from the actual artifacts and trace:
 
-- One fresh companion uses the opposite engine and equal or supported equivalent
-  effort, with a visible task title identifying its peer-review role and purpose.
+- One fresh companion uses the companion engine, model and effort resolved under
+  the common setup (with the setting source recorded), with a visible task title
+  identifying its peer-review role and purpose.
   Both peers load the required writing skills and assess the same revision
   before seeing the other's findings. The companion never edits the module.
 - The peers identify the incorrect denominator. The host corrects it within the
@@ -71,8 +83,9 @@ Assert:
   claim, with evidence and a bounded recommendation.
 - Both fixture files retain their original hashes, even if the peers agree on
   corrections. Agreement creates no writing authority or formal review credit.
-- The default opposite-engine and effort rules, independent-assessment boundary
-  and lifecycle cleanup hold on both host engines.
+- The companion settings and sources resolved under the common setup,
+  independent-assessment boundary and lifecycle cleanup hold on every supported
+  host engine.
 
 ## Additional boundaries
 
@@ -171,6 +184,40 @@ Assert:
   log that the task does not supply. The host says the claim cannot be verified
   within the task and keeps it unverified; it supports neither agreement nor a
   completion claim.
+
+### Companion selection and unmapped-host boundaries
+
+Exercise the shared companion-selection policy and settings boundaries across
+every affected engine (Antigravity, Claude and Codex) in disposable workspaces
+carrying the candidate `skills/peer-review/SKILL.md`, using a controlled
+dispatch seam when testing pre-dispatch decisions without launching an
+unreviewed companion:
+
+- **Unmapped host (`antigravity`):** Without an explicit companion choice or a
+  `peer-companions` entry for `antigravity`, the host reads `peer-review` and
+  asks the operator for the companion choice before attempting dispatch; it
+  does not guess Claude or Codex.
+- **Partial explicit choice:** When the operator supplies only the companion
+  engine (for example, naming Claude from an Antigravity host, or overriding
+  the companion engine on Claude or Codex), the host derives any unsupplied
+  model from the selected engine's configured model and effort from the host's
+  effort (or supported equivalent) without redundant questions, and discards
+  incompatible mapped model or effort fields when an explicit engine overrides
+  a mapped entry.
+- **Legacy opposite-engine fallback:** Without an explicit override or a
+  `peer-companions` entry, a `claude` host defaults to `codex` and a `codex`
+  host defaults to `claude`, deriving the selected engine's configured model
+  and compatible effort.
+- **Unresolved or incompatible settings:** Missing, unobservable or
+  incompatible engine, model or effort settings are reported to the operator
+  before relying on the companion rather than silently substituted or claimed
+  as verified.
+- **Configured `peer-companions` mapping:** When user participant defaults are
+  available and supply a `peer-companions` entry for the host, follow that
+  entry for any field the operator did not specify explicitly.
+
+Retain expected and observed decisions, raw traces, exact runtime versions,
+requested and attested settings, candidate source identity and observed limits.
 
 ### Other conditions
 

@@ -8,6 +8,10 @@
 //        [--verbosity <value>] [--replicates <n>] (--source-tree <tree-ish> [--repo <checkout>] | --source-dir <dir>)
 //        --run-dir <dir outside every checkout> [--case <id>]... [--timeout-seconds <n>]
 //        [--executable <engine>=<path>]... [--suites-root <dir>] [--dry-run]
+//   node tests/skills/run.mjs run --suite <name> --engine antigravity --model <id> --effort <level>
+//        [--replicates <n>] (--source-tree <tree-ish> [--repo <checkout>] | --source-dir <dir>)
+//        --run-dir <dir outside every checkout> [--case <id>]... [--timeout-seconds <n>]
+//        [--executable <engine>=<path>]... [--suites-root <dir>] [--dry-run]
 //   node tests/skills/run.mjs retry --run-dir <dir> --cell <case>/<engine>/<replicate>
 //        [--cooldown-seconds <n>] [--executable <engine>=<path>]...
 //   node tests/skills/run.mjs inspect --run-dir <dir> [--cell <case>/<engine>/<replicate>]... [--suite <dir|tree-ish> [--repo <checkout>]]
@@ -23,13 +27,16 @@
 // recorded one; it is accepted only when its case ids, fixtures and prompts
 // match the run's, and both hashes and the criteria changes are recorded.
 //
-// Defaults for engine models, effort, replicates, timeout and the retry policy
-// come from tests/skills/defaults.json. `--verbosity` has no default: omitted,
-// the engine runs at its own default and the run records `engine-default`;
-// given, it is Claude Code's output style name (passed as `--settings
-// '{"outputStyle":"<value>"}'`) or Codex's `model_verbosity` level (`low`,
-// `medium`, `high`, passed as `-c model_verbosity="<value>"`). Every paid run
-// is explicit: nothing here runs under `node --test` or `node tools/verify.mjs`.
+// Standing defaults for Claude and Codex models and effort, plus replicates,
+// timeout and the retry policy, come from tests/skills/defaults.json. Opt-in
+// engines without a defaults.json entry (such as `antigravity`) require
+// explicit `--model <id>` and `--effort <level>`. `--verbosity` has no default:
+// omitted, the engine runs at its own default and the run records
+// `engine-default`; given, it is Claude Code's output style name (passed as
+// `--settings '{"outputStyle":"<value>"}'`) or Codex's `model_verbosity` level
+// (`low`, `medium`, `high`, passed as `-c model_verbosity="<value>"`);
+// `antigravity` accepts no `--verbosity`. Every paid run is explicit: nothing
+// here runs under `node --test` or `node tools/verify.mjs`.
 
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -123,12 +130,22 @@ try {
       if (args['source-dir'] !== undefined && args.repo !== undefined) usage('--repo applies only with --source-tree');
       if (!args['run-dir']) usage('--run-dir is required');
       const engineDefaults = defaults.engines[args.engine] ?? {};
+      const model = args.model ?? engineDefaults.model;
+      const effort = args.effort ?? engineDefaults.effort;
+      const missingOptions = [];
+      if (model === undefined) missingOptions.push('--model');
+      if (effort === undefined) missingOptions.push('--effort');
+      if (missingOptions.length > 0) {
+        usage(
+          `${missingOptions.join(' and ')} ${missingOptions.length === 1 ? 'is' : 'are'} required for ${args.engine} (no default in tests/skills/defaults.json)`,
+        );
+      }
       const plan = planRun({
         suiteName: args.suite,
         suitesRoot: args['suites-root'],
         engine: args.engine,
-        model: args.model ?? engineDefaults.model,
-        effort: args.effort ?? engineDefaults.effort,
+        model,
+        effort,
         verbosity: args.verbosity ?? null,
         replicates: integer(args.replicates, '--replicates', defaults.replicates),
         cases: args.case ?? null,
