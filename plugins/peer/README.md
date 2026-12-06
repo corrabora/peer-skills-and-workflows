@@ -1,8 +1,10 @@
 # Peer skills and workflows
 
-This repository contains shared agent skills for Claude Code and Codex, with
-Node.js tools and Orca workflows. Install them as the `peer` plugin from Git,
-or link this checkout's skills so edits here reach both engines.
+This repository contains shared agent skills for Claude Code, Codex and
+Antigravity, with Node.js tools and Orca workflows. Install them as the `peer`
+plugin (release archive for Claude Code and Antigravity; Git-backed marketplace
+for Codex), or link this checkout's skills so edits here reach detected or
+selected engines.
 
 ## Writing skills
 
@@ -103,27 +105,38 @@ Requires Node.js 22 or later. Binding tools also require Git 2.31 or later.
 Peer skills, succession and supervised workers use Orca's installed
 `orchestration` skill and its version-matched runtime guide.
 
-Install the `peer` plugin from this repository's marketplace:
+Install the `peer` plugin:
 
 ```sh
 claude plugin marketplace add https://github.com/corrabora/peer-skills-and-workflows.git
 claude plugin install peer@peer
+
 codex plugin marketplace add https://github.com/corrabora/peer-skills-and-workflows.git
 codex plugin add peer@peer
+
+# Antigravity: clone the repository and install from the generated payload
+# (or download and verify peer-v<version>.zip from GitHub Releases; see docs/installation.md)
+git clone https://github.com/corrabora/peer-skills-and-workflows.git
+cd peer-skills-and-workflows
+agy plugin install ./plugins/peer
 ```
 
-Packaged skills are `/peer:<skill>` in Claude Code and `$peer:<skill>` in Codex.
-For development or writing-only use, link this checkout instead:
+Packaged skills are `/peer:<skill>` in Claude Code, `$peer:<skill>` in Codex,
+and discovered by skill name in Antigravity. For development or writing-only
+use, link this checkout instead (`--engine` overrides auto-detection):
 
 ```sh
-node tools/install.mjs link             # install both sets and required support hooks
+node tools/install.mjs link             # link detected engines and required support hooks
 node tools/install.mjs check            # check references, links and hook definitions
+node tools/install.mjs link --engine antigravity  # explicit engine override
 ```
 
 Use one mode per engine: a linked `workflow` set and the plugin together run
-each successor event twice.
-[Installation](docs/installation.md) covers updates, removal, hook review,
-link sets, state locations and the tested compatibility limits.
+each Claude/Codex successor event twice, and linked skills in `~/.agents/skills`
+also overlap with an installed Antigravity plugin.
+[Installation](docs/installation.md) covers hybrid release-archive distribution,
+updates, removal, hook review, link sets, engine detection, state locations and
+the tested compatibility limits.
 
 ### Codex environment
 
@@ -193,7 +206,9 @@ Edit [shared writing guidance](docs/writing-guidance.md) and record formats in
 node tools/generate-writing-references.mjs
 ```
 
-Both marketplace catalogs install the generated `plugins/peer` directory.
+All marketplace catalogs distribute the generated `plugins/peer` payload
+(directly from Git for Codex, and as a deterministic release archive for Claude
+Code and Antigravity).
 Install the [contributor toolchain](#verify), edit the authoring files at the
 repository root, then regenerate and commit the payload with them:
 

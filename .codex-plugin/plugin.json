@@ -1,6 +1,6 @@
 {
   "name": "peer",
-  "description": "Peer skills and orchestrated workflows for Claude and Codex",
+  "description": "Peer skills and orchestrated workflows for Claude, Codex and Antigravity",
   "skills": "./skills/",
   "hooks": "./hooks/codex.json"
 }

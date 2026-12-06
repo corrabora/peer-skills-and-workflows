@@ -33,10 +33,14 @@ function run(home, ...args) {
 }
 
 function runInstaller(entryPoint, home, ...args) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: '', Path: '' };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.CODEX_HOME;
-  return spawnSync(process.execPath, [entryPoint, ...args], { env, encoding: 'utf8' });
+  const scoped =
+    args.length > 0 && ['link', 'check', 'unlink'].includes(args[0]) && !args.includes('--engine')
+      ? [...args, '--engine', 'codex', '--engine', 'claude']
+      : args;
+  return spawnSync(process.execPath, [entryPoint, ...scoped], { env, encoding: 'utf8' });
 }
 
 const ALL = PACKAGE_SKILLS.length;

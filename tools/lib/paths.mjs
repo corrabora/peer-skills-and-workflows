@@ -17,34 +17,8 @@ export function pathFor(platform) {
   return platform === 'win32' ? path.win32 : path.posix;
 }
 
-/** Personal skill directories each engine discovers. */
-export function skillScopes({ platform, env, home }) {
-  const p = pathFor(platform);
-  requireHome(home, p);
-  const claudeConfig =
-    env.CLAUDE_CONFIG_DIR && p.isAbsolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : p.join(home, '.claude');
-  return [
-    { engine: 'codex', dir: p.join(home, '.agents', 'skills') },
-    { engine: 'claude', dir: p.join(claudeConfig, 'skills') },
-  ];
-}
-
-/** User hook settings, available to sessions in every repository. */
-export function supportHookScopes(host) {
-  const { platform, env, home } = host;
-  const p = pathFor(platform);
-  requireHome(home, p);
-  if (env.CODEX_HOME && !p.isAbsolute(env.CODEX_HOME)) {
-    throw new Error('CODEX_HOME must be absolute to install user hooks independently of the working directory');
-  }
-  const claude = skillScopes(host).find((scope) => scope.engine === 'claude');
-  return [
-    { engine: 'codex', file: p.join(env.CODEX_HOME || p.join(home, '.codex'), 'hooks.json') },
-    { engine: 'claude', file: p.join(p.dirname(claude.dir), 'settings.json') },
-  ];
-}
-
-function requireHome(home, p) {
+/** Throw unless `home` is a non-empty absolute path under path module `p`. */
+export function requireHome(home, p) {
   if (!home || !p.isAbsolute(home)) {
     throw new Error('the user home directory is unknown; cannot locate per-user directories');
   }

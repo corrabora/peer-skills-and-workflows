@@ -1,12 +1,14 @@
-// Generation of the self-contained plugin payload that both marketplace
-// catalogs install. Codex fingerprints every file of an installed plugin for
-// hook trust, so the payload is a copy of the runtime package without the
-// authoring checkout's Git metadata, tests or authoring-only tools.
+// Generation of the self-contained plugin payload distributed through the
+// marketplace catalogs (Git-backed for Codex and deterministic release
+// archives for Claude Code and Antigravity). Codex fingerprints every file of
+// an installed plugin for hook trust, so the payload is a copy of the runtime
+// package without the authoring checkout's Git metadata, tests or
+// authoring-only tools.
 import fs from 'node:fs';
 import path from 'node:path';
 import { lintTargets } from './lint.mjs';
 
-/** Payload directory, relative to the authoring checkout; both catalogs select it. */
+/** Payload directory, relative to the authoring checkout; Codex selects it directly and archive catalogs package it. */
 export const PAYLOAD_DIRECTORY = 'plugins/peer';
 
 /** Authoring paths copied into the payload, with their relative layout preserved. */
@@ -15,6 +17,7 @@ export const PAYLOAD_PARTS = [
   'README.md',
   'package.json',
   'defaults.yaml',
+  '.antigravity-plugin/plugin.json',
   '.claude-plugin/plugin.json',
   '.codex-plugin/plugin.json',
   'hooks',
@@ -46,8 +49,14 @@ export const PAYLOAD_EXCLUSIONS = [
   'tools/commit-verify.mjs',
   'tools/install-hooks.mjs',
   'tools/generate-plugin.mjs',
+  'tools/package-plugin.mjs',
+  'tools/check-release-pr.mjs',
+  'tools/check-release-state.mjs',
+  'tools/lib/plugin-archive-format.mjs',
+  'tools/lib/plugin-archive.mjs',
   'tools/lib/plugin-package.mjs',
   'tools/lib/plugin-payload.mjs',
+  'tools/lib/release-workflows.mjs',
 ];
 
 const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);

@@ -1,9 +1,10 @@
 # Installation
 
-Install the package as the `peer` plugin from Git, or link a checkout's skills
-for development and writing-only use. Use one mode per engine: a linked
-`workflow` set and the plugin together run each successor event twice (see
-[Overlap](#overlap)).
+Install the package as the `peer` plugin, or link a checkout's skills for
+development and writing-only use. Use one mode per engine: a linked `workflow`
+set and the plugin together run each Claude/Codex successor event twice, and
+linked skills in `~/.agents/skills` also overlap with an installed Antigravity
+plugin (see [Overlap](#overlap)).
 
 Both modes need Node.js 22 or later. The binding tools require Git 2.31 or
 later; peer work, succession and supervised workers require Orca and its
@@ -12,7 +13,16 @@ installed `orchestration` skill. The YAML and Ajv dependencies ship in
 
 ## Plugin
 
-The repository is its own marketplace, `peer`, holding one plugin, `peer`:
+The repository distributes one generated payload (`plugins/peer`) in a hybrid
+model matched to what each engine's marketplace supports:
+
+- **Claude Code** (`.claude-plugin/marketplace.json`) and **Antigravity**
+  (`.antigravity-plugin/marketplace.json`) consume the deterministic,
+  SHA-256-pinned GitHub Release archive (`peer-v<version>.zip`) built from
+  `plugins/peer`.
+- **Codex** (`.agents/plugins/marketplace.json`) selects the Git-backed
+  `./plugins/peer` payload directly (archive marketplace sources are not used
+  for Codex here).
 
 ```sh
 claude plugin marketplace add https://github.com/corrabora/peer-skills-and-workflows.git
@@ -20,9 +30,31 @@ claude plugin install peer@peer
 
 codex plugin marketplace add https://github.com/corrabora/peer-skills-and-workflows.git
 codex plugin add peer@peer
+
+# Antigravity: install from a cloned checkout's generated payload
+git clone https://github.com/corrabora/peer-skills-and-workflows.git
+cd peer-skills-and-workflows
+agy plugin install ./plugins/peer
 ```
 
-Both catalogs select the generated `plugins/peer` payload, which contains the
+For Antigravity, you can also install from a downloaded GitHub Release archive
+instead of cloning the repository. Download `peer-v<version>.zip` and
+`SHA256SUMS` from the release, verify the digest, unpack the archive and
+install the unpacked `./peer` directory:
+
+```sh
+shasum -a 256 -c SHA256SUMS          # or: sha256sum -c SHA256SUMS (Linux)
+unzip peer-v<version>.zip
+agy plugin install ./peer
+```
+
+`.antigravity-plugin/marketplace.json` pins the exact release archive HTTPS URL
+and `sha256` digest for catalog validation (`agy plugin validate`) and
+preconfigured Antigravity marketplaces. Tested `agy` (`1.5.23`) does not
+provide a `marketplace add` subcommand for registering a third-party
+marketplace from the CLI.
+
+All catalogs package the generated `plugins/peer` payload, which contains the
 skills, workflow references and runtime tools without Git metadata. Repository
 inspection can therefore no longer change the installed plugin's Git index
 and invalidate Codex hook approval. Linked development installations still use
@@ -32,50 +64,59 @@ tests, quality profiles and authoring documentation refer to the
 [source repository](https://github.com/corrabora/peer-skills-and-workflows).
 
 Start a new session after installing or updating. Select a packaged skill as
-`/peer:<skill>` in Claude Code or `$peer:<skill>` in Codex; a matching request
-also selects it automatically. For Codex, add the
-[session instructions](../README.md#codex-environment) yourself, then review the
-plugin's three successor hooks in `/hooks`; installation never records hook
-trust. Without an enabled succession chain, the hooks return nothing.
+`/peer:<skill>` in Claude Code, `$peer:<skill>` in Codex, or by skill name in
+Antigravity; a matching request also selects it automatically. For Codex, add
+the [session instructions](../README.md#codex-environment) yourself, then
+review the plugin's three successor hooks in `/hooks`; installation never
+records hook trust. Without an enabled succession chain, the hooks return
+nothing. Antigravity's native plugin manifest does not yet declare `successor`
+lifecycle hooks.
 Actual changes to the installed payload, including instruction-only updates,
 can require fresh hook review. This layout prevents approval churn from Git
 metadata; it does not disable content-bound approval.
 
 To try the plugin beside a linked installation, set an absolute, disposable
-`CODEX_HOME` or `CLAUDE_CONFIG_DIR` for those commands and sessions. On macOS,
-leave `HOME` unchanged so Claude can access the login Keychain. Sign in to that
+`CODEX_HOME` or `CLAUDE_CONFIG_DIR` for those commands and sessions, or use a
+disposable `HOME` for offline `agy plugin` checks. On macOS, leave `HOME`
+unchanged for Claude so it can access the login Keychain. Sign in to that
 profile before running models. Your linked setup stays untouched. Before
 deleting a Claude test profile, run `claude auth logout` with the same
 `CLAUDE_CONFIG_DIR`.
 
 ### Update
 
-A remote push makes a new revision available; the client must refresh its
-marketplace, replace the installed copy and load that copy into a session.
-The catalogs do not pin a release tag or declare a plugin version, so releases
-need no tag. Use the explicit commands below when you need an update now.
+For **Claude Code** and **Antigravity**, releases are versioned with semver
+(`v<version>`): the release workflow publishes `peer-v<version>.zip` and
+`SHA256SUMS` as GitHub Release assets automatically when a release PR merges to
+`main`, and both archive-backed catalogs pin that exact HTTPS URL and `sha256`
+digest. **Codex** continues using unversioned commit-based updates from
+`./plugins/peer`.
 
 For Claude Code, third-party marketplaces have automatic updates off by
 default. When enabled for `peer`, an interactive session checks after its
-first message with a random delay of up to ten minutes. With the version
-omitted, Git commits identify updates. An already running session keeps its
-loaded copy until reload or a new launch. See Claude's
+first message with a random delay of up to ten minutes. With `version` declared
+in `.claude-plugin/plugin.json`, bumping `version` identifies a new release for
+Claude Code; an already running session keeps its loaded copy until reload or a
+new launch. See Claude's
 [update behavior](https://code.claude.com/docs/en/plugins/loading#versions-and-updates).
 Codex has an automatic marketplace-upgrade task, but its timing has not been
 established by this package's tests; do not rely on a push immediately updating
 users. Its [marketplace commands](https://learn.chatgpt.com/docs/developer-commands#codex-plugin-marketplace)
-provide the explicit refresh below.
+provide the explicit refresh below. For Antigravity, re-running
+`agy plugin install <dir>` replaces `~/.gemini/config/plugins/peer` in place;
+start a new session after updating.
 
-| Step | Claude Code | Codex |
-| --- | --- | --- |
-| Refresh the marketplace | `claude plugin marketplace update peer` | `codex plugin marketplace upgrade peer` |
-| Refresh the installed plugin | `claude plugin update peer@peer` | done by the marketplace upgrade |
-| Identify the installed copy | `version` and `installPath` in `claude plugin list --json` | `workflowSource` from the inspection below; `local` is not a commit ID |
+| Step | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Refresh the marketplace | `claude plugin marketplace update peer` | `codex plugin marketplace upgrade peer` | pull checkout or download `peer-v<version>.zip` from GitHub Releases and verify `SHA256SUMS` |
+| Refresh the installed plugin | `claude plugin update peer@peer` | done by the marketplace upgrade | `agy plugin install ./plugins/peer` (or unpacked `./peer`; replaces existing copy in place) |
+| Identify the installed copy | `version` and `installPath` in `claude plugin list --json` | `workflowSource` from the inspection below; `local` is not a commit ID | `version` and `path` in `agy plugin list --json`, plus `workflowSource` below |
 
 Installed plugins contain no Git metadata. To identify the instructions actually
-loaded, use Claude's `installPath`, or
-`${CODEX_HOME:-$HOME/.codex}/plugins/cache/peer/peer/local` for Codex, as the
-installed plugin path. Run its binding helper against a target Git checkout:
+loaded, use Claude's `installPath`,
+`${CODEX_HOME:-$HOME/.codex}/plugins/cache/peer/peer/local` for Codex, or
+`$HOME/.gemini/config/plugins/peer` for Antigravity as the installed plugin
+path. Run its binding helper against a target Git checkout:
 
 ```sh
 node "<installed plugin>/tools/bind.mjs" inspect --repo "<target checkout>"
@@ -88,70 +129,186 @@ digest, which covers additional files. If inspection cannot establish an
 identity, keep it unverified. Agent revision records follow
 [Instruction revision](../workflow/RECORDS.md#layout).
 
-Claude Code names each installed copy after the commit's first 12 hex digits;
-Codex replaces its `local` copy in place. Start a new session after updating;
-Codex hot reload is unverified. The migration from the old repository-root
-plugin removes its installed Git metadata and changes its content fingerprint,
-so Codex users should expect to review the three hooks once for this update.
-Further payload changes can require another review; routine marketplace Git
-activity should not.
+Claude Code installs each versioned archive under its cache; Codex replaces its
+`local` copy in place; Antigravity replaces `~/.gemini/config/plugins/peer` in
+place. Start a new session after updating; hot reload is unverified. The
+migration from the old repository-root plugin removes its installed Git
+metadata and changes its content fingerprint, so Codex users should expect to
+review the three hooks once for this update. Further payload changes can
+require another review; routine marketplace Git activity should not.
 When an update changes the instructions, tools or plugin metadata, a bound
 checkout reports its workflow source as changed: run `bind-agent-workflow` to
 refresh the binding. Recorded paths of active succession chains are kept for
 recovery, not rewritten.
 
+### Cutting a release (maintainers)
+
+1. Bump the matching semver `version` in `.antigravity-plugin/plugin.json` and
+   `.claude-plugin/plugin.json` (keep `.codex-plugin/plugin.json` unversioned).
+2. Regenerate the payload with `node tools/generate-plugin.mjs`.
+3. Update both archive-backed catalogs from the deterministic archive digest:
+   `node tools/package-plugin.mjs --update-catalogs`.
+4. Verify locally with `node tools/verify.mjs` and
+   `node tools/package-plugin.mjs --check-release`.
+5. Open a PR to `main`: the read-only merge gate (`contents: read`) checks
+   watched release paths with `node tools/check-release-pr.mjs`. When a
+   catalog or versioned manifest changes, it rejects a changed digest reusing
+   the immediate base pin URL, runs a read-only hosted GitHub Release asset
+   lookup via `gh api` (using `GH_TOKEN` / `gh` authentication), lets
+   confirmed HTTP 404 absence continue to exact rebuilt-archive `sha256`
+   parity, and fails closed on any published digest mismatch, published
+   release without a verifiable matching asset, or indeterminate lookup. After
+   merge, the release workflow verifies the event commit checked out on `main`,
+   confirms release absence and tag lineage, builds `peer-v<version>.zip` and
+   `SHA256SUMS`, creates tag `v<version>` and publishes the GitHub Release
+   assets automatically.
+
+Publication always uses the event commit checked out by that workflow run on
+`main`. Retrying a failed run re-executes on its original event commit. By
+contrast, a later run started on an advanced `main` (for example a subsequent
+push or manual dispatch after payload edits change the rebuilt archive digest)
+stops on digest parity and publishes nothing rather than uploading a mismatched
+archive. Recover by opening a new release PR that bumps the matching semver
+`version` in `.antigravity-plugin/plugin.json` and `.claude-plugin/plugin.json`,
+regenerates `plugins/peer` and regenerates both archive-backed catalogs with
+`node tools/package-plugin.mjs --update-catalogs`.
+
 ### Disable and remove
 
-| Action | Claude Code | Codex |
-| --- | --- | --- |
-| Disable or enable | `claude plugin disable peer@peer`, `claude plugin enable peer@peer` | set `enabled = false` or `true` under `[plugins."peer@peer"]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
-| Remove the plugin | `claude plugin uninstall peer@peer` | `codex plugin remove peer@peer` |
-| Remove the marketplace | `claude plugin marketplace remove peer --scope user` | `codex plugin marketplace remove peer` |
+| Action | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Disable or enable | `claude plugin disable peer@peer`, `claude plugin enable peer@peer` | set `enabled = false` or `true` under `[plugins."peer@peer"]` in `~/.codex/config.toml` (or `$CODEX_HOME`) | `agy plugin disable peer`, `agy plugin enable peer` (persisted in Antigravity `config.json` across reinstalls) |
+| Remove the plugin | `claude plugin uninstall peer@peer` | `codex plugin remove peer@peer` | `agy plugin uninstall peer` |
+| Remove the marketplace | `claude plugin marketplace remove peer --scope user` | `codex plugin marketplace remove peer` | not applicable (`agy` manages installed copies directly) |
 
 Removal leaves bindings, run records, scratch and succession state in the
 [state locations](#state-locations).
 
 ### Overlap
 
-A linked `workflow` set installs user hooks; the plugin declares the same three
-hooks, and both run. Writing-only links install no hooks. Linked skills also
-appear unqualified beside the `peer:` ones. Check `/hooks` in each engine for
-successor commands from both sources. To keep the plugin, run
-`node tools/install.mjs unlink` from the linked checkout, which removes only its
-own links and hooks; otherwise remove the plugin. Nothing removes either
-installation automatically.
+A linked `workflow` set installs Claude and Codex user hooks; the plugin
+declares the same three hooks for those engines, and both run. Writing-only
+links install no hooks. Linked skills also appear unqualified beside the
+`peer:` ones. Check `/hooks` in Claude and Codex for successor commands from
+both sources.
+
+For **Antigravity**, both same-engine and cross-engine overlap can occur because
+Antigravity discovers both `~/.gemini/config/plugins/peer` and
+`~/.agents/skills`:
+
+- **Same-engine overlap:** installing the Antigravity plugin while also keeping
+  linked skills in `~/.agents/skills` exposes the same sixteen skill names from
+  both locations. Check `agy plugin list --json` beside `~/.agents/skills/`.
+- **Cross-engine overlap (Codex linked + Antigravity plugin):** linking skills
+  for Codex populates `~/.agents/skills`, which Antigravity also reads alongside
+  `~/.gemini/config/plugins/peer`.
+
+To keep plugins only, run `node tools/install.mjs unlink` from the linked
+checkout, which removes only its own links and hooks (for explicit `--engine`
+unlinks involving `~/.agents/skills`, see the shared-scope unlink protection
+under [Linked checkout](#linked-checkout)); otherwise remove the conflicting
+plugin (`agy plugin uninstall peer`, `claude plugin uninstall peer@peer`, or
+`codex plugin remove peer@peer`). Nothing removes either installation
+automatically.
 
 ### Tested compatibility
 
-Plugin installation, update, disable and removal were exercised on macOS with
-Codex CLI 0.165.0-alpha.1.2 and Claude Code 2.1.309, through each client's Git
-marketplace commands against a local repository. Installation was also verified
-from the public GitHub repository over anonymous HTTPS. Both clients loaded a
-packaged writing skill and its reference from the registered installation and
-ran the three successor hooks. Unverified:
-private-repository authentication, Windows and Linux, the Codex and Claude desktop
-apps, other client versions, and Codex trust through the `/hooks` screen (tested
-through its configuration record).
+Native CLI checks ran on macOS in disposable profiles. Capture 33 also
+produced byte-identical archives on macOS and Linux x86_64, with a SHA-256
+digest matching both catalog pins. Windows archive parity remains unverified
+and is outside Plan 0006.
 
-The generated payload was additionally checked through clean installs and
-upgrades from the repository-root layout in disposable profiles on those CLI
-versions. Both engines installed copies without Git metadata and ran the packaged helper and
-inactive-chain hook commands. Codex preserved hook identities and simulated
-approval through installed-copy and marketplace Git inspection, including a
-marketplace index lock; editing a packaged instruction invalidated approval.
-Installed payload digests matched the generated payload without claiming its
-parent repository's commit. These checks used disposable trust configuration,
-not the `/hooks` approval screen, and do not establish live-session hot reload.
+- **Codex CLI (`0.165.0-alpha.1.2`, historic Git layout & `./plugins/peer`):**
+  exercised clean install, update, upgrade from the historic repository-root
+  Git layout to `./plugins/peer`, disable, removal, packaged `bind.mjs inspect`
+  and inactive-chain `successor.mjs hook --engine codex` execution. Copies
+  installed without Git metadata; hook identities and simulated approval
+  survived installed-copy and marketplace Git inspection (including a
+  marketplace index lock), while editing a packaged instruction invalidated
+  approval. Approval checks used disposable trust configuration, not the
+  `/hooks` screen.
+- **Codex CLI (`0.173.0-alpha.4.1`, Git-backed `./plugins/peer`).** Capture 33
+  passed local Git-backed marketplace registration, plugin installation,
+  installed `bind.mjs inspect`, all three standalone successor hook inputs,
+  and removal of the plugin and marketplace.
+- **Claude Code (`2.1.309`, historic Git-backed `./plugins/peer` layout prior
+  to archive cutover):** exercised clean install, upgrade from the historic
+  repository-root Git layout, update, disable, removal, packaged
+  `bind.mjs inspect` and inactive-chain `successor.mjs hook --engine claude`
+  execution.
+- **Claude Code (`2.1.334`, archive-source catalog).** Capture 33 passed clean
+  archive installation from a loopback HTTPS origin, wrong-digest refusal,
+  upgrade from a local Git checkout registered as a directory marketplace,
+  and disable, enable and removal. Claude ran all three installed hooks
+  (`SessionStart`, `UserPromptSubmit` and `Stop`) on a completed turn supplied
+  by a local Messages API fixture. The production Git-URL upgrade and live
+  model backend remain unverified by this exercise.
+- **Antigravity CLI (`agy 1.5.23`, unpacked-directory route).**
+  `agy plugin validate --strict` passed on both `./plugins/peer`
+  and the deterministic `peer-v0.1.0.zip` archive (discovering all sixteen
+  skills with zero errors or warnings). In a disposable profile on
+  Capture 33, installation from the unpacked directory, listing, inspection,
+  disable, enable, replacement reinstall and uninstall passed. A live
+  session selected the installed
+  `bind-agent-workflow` skill, read its bundled `workflow/BINDING.md`, and ran
+  the installed binding helper. The CLI tool sandbox blocked the first
+  helper call. Auto mode ran the successful read-only retry outside that
+  sandbox. Passing the ZIP directly to `agy plugin install` returned
+  `install target must be a directory`.
+- **Pending production check.** After publication, validate the catalog's
+  GitHub Release URL for `v0.1.0` by fetching the archive and verifying its
+  digest.
+- **Other unverified surfaces.** Antigravity App and IDE, Antigravity
+  `successor` hooks and transcripts, Codex and Claude desktop apps,
+  private-repository authentication, native CLI execution on Linux and
+  Windows, other client versions, live-session hot reload, and Codex trust
+  through the `/hooks` screen.
+
+Across checked installs, installed payload digests from `bind.mjs inspect`
+matched the generated payload without claiming its parent repository's commit.
 
 ## Linked checkout
 
-Run the installer from the checkout you want both engines to use:
+Run the installer from the checkout you want detected or selected engines to use:
 
 ```sh
-node tools/install.mjs link [<set>]
-node tools/install.mjs check [<set>]
-node tools/install.mjs unlink [<set>]
+node tools/install.mjs link [<set>] [--engine <codex|claude|antigravity|all>]...
+node tools/install.mjs check [<set>] [--engine <codex|claude|antigravity|all>]...
+node tools/install.mjs unlink [<set>] [--engine <codex|claude|antigravity|all>]...
 ```
+
+Without `--engine`, the installer auto-detects present engines from three
+signals: CLI availability on `PATH` (`codex`, `claude`, `agy`), engine config
+directories (`~/.codex` or absolute `CODEX_HOME`; `~/.claude` or absolute
+`CLAUDE_CONFIG_DIR`; `~/.gemini/config` or `~/.gemini/antigravity-cli`), and
+existing installer ownership receipts or checkout-owned skill links (so `check`
+and `unlink` stay consistent even if a CLI is later removed). Each invocation
+reports which engines were selected or skipped and why. When zero engines are
+detected, the command exits non-zero without touching the filesystem and tells
+you how to pass `--engine`.
+
+Pass repeatable `--engine <name>` (or `--engine all`) to override detection.
+Duplicate engine names deduplicate into canonical order (`codex`, `claude`,
+`antigravity`); unknown engine names or flags exit with usage code `2`.
+
+`unlink` enforces a preflight shared-directory protection guard for both
+single-engine and mixed `--engine` selections across all supported engines —
+including `codex` and `antigravity` on `~/.agents/skills`, and `claude` when
+the `skills` child of its absolute `CLAUDE_CONFIG_DIR` configuration root
+resolves to the shared skill directory (for example
+`CLAUDE_CONFIG_DIR=$HOME/.agents`, or a symlink or case alias of that root). Preflight checks for
+owned skill removals first (so a no-op unlink that would remove zero owned links
+proceeds without resolving directory identities). When owned removals exist,
+preflight matches equal resolved paths directly and compares unequal spellings
+using native canonical directory identity so symlinks and case-insensitive
+directory aliases are detected as the same directory; confirmed absent
+directories (`ENOENT` or `ENOTDIR`) keep their resolved spelling. If removing
+owned links would affect any detected engine outside the selection, or if an
+unexpected filesystem error leaves that overlap indeterminate, `unlink` refuses
+with exit code `1` before changing any skill links, hook settings or receipts
+(naming the affected peer, directory, and any failed lookup path and error code).
+Pass all overlapping engines with `--engine`, omit `--engine`, or pass
+`--engine all` to unlink shared skills intentionally.
 
 `writing` installs the seven [writing skills](../README.md#writing-skills).
 `workflow` installs binding, the peer skills, successor and the four plan roles,
@@ -166,6 +323,7 @@ damaged payload is reported by name.
 | Engine | Personal skill directory |
 | --- | --- |
 | Codex | `~/.agents/skills` |
+| Antigravity | `~/.agents/skills` (shared with Codex; deduplicated when both are selected) |
 | Claude Code | `~/.claude/skills`, or `skills` beneath an absolute `CLAUDE_CONFIG_DIR` |
 
 A relative `CLAUDE_CONFIG_DIR` uses the default directory. Skills are directory
@@ -209,17 +367,21 @@ approval can expose these live shared files to changes unless a permission rule
 or protected path prevents them.
 
 For Codex, also apply the printed session instructions as described in
-[Codex environment](../README.md#codex-environment). Installation does not edit
-Codex configuration.
+[Codex environment](../README.md#codex-environment). `link` prints this setting
+only when `codex` is selected; installation never edits Codex configuration.
 
 ### Successor support hooks
 
 Workflow installation merges successor's `SessionStart`, `UserPromptSubmit`
-and `Stop` commands into `~/.codex/hooks.json` and `~/.claude/settings.json`,
-preserving unrelated entries. An absolute `CODEX_HOME` changes the Codex hook
-directory; a relative value is rejected. An absolute `CLAUDE_CONFIG_DIR` changes
-Claude's settings and skill directories. User hooks apply across repositories;
-sessions without an enabled succession chain receive no instructions from them.
+and `Stop` commands into `~/.codex/hooks.json` (when `codex` is selected) and
+`~/.claude/settings.json` (when `claude` is selected), preserving unrelated
+entries. Selecting `--engine antigravity` alone links `~/.agents/skills`
+without creating, checking or modifying Codex or Claude hook files (Antigravity
+`successor` hooks are not yet managed by the installer). An absolute
+`CODEX_HOME` changes the Codex hook directory; a relative value is rejected
+when `codex` is selected. An absolute `CLAUDE_CONFIG_DIR` changes Claude's
+settings and skill directories. User hooks apply across repositories; sessions
+without an enabled succession chain receive no instructions from them.
 Writing-only operations do not install, check or remove these hooks.
 
 The installer records entries it adds in

@@ -6,9 +6,13 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { hookConfig } from './successor.mjs';
 import { isOwnedLink } from './install.mjs';
-import { supportHookScopes } from './paths.mjs';
+import {
+  DEFAULT_HOOK_ENGINE_IDS,
+  INSTALL_ENGINES,
+  supportHookScopes,
+  unsupportedHookNotes,
+} from './install-engines.mjs';
 
-const RECEIPT = '.peer-skills-and-workflows-successor-hooks.json';
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const encode = (v) => `${JSON.stringify(v, null, 2)}\n`;
 const selected = (sets) => sets === undefined || sets.includes('workflow');
@@ -127,7 +131,10 @@ function removeOwned(config, ownedHooks) {
 }
 
 function one({ action, sourceRoot, scope, skillScope, executable, platform, out }) {
-  const receiptFile = path.join(path.dirname(scope.file), RECEIPT);
+  const receiptFile = scope.receiptFile;
+  if (typeof receiptFile !== 'string' || receiptFile === '') {
+    throw new Error(`${scope.file}: resolved hook scope is missing receiptFile`);
+  }
   const inspect = () => {
     const config = read(scope.file);
     validateConfig(config);
@@ -166,6 +173,7 @@ function one({ action, sourceRoot, scope, skillScope, executable, platform, out 
     throw new Error(`successor is not this checkout's installed link in ${skillScope.dir}; hooks left alone`);
   }
   fs.mkdirSync(path.dirname(scope.file), { recursive: true });
+  fs.mkdirSync(path.dirname(receiptFile), { recursive: true });
   const lock = `${receiptFile}.lock`;
   const fd = fs.openSync(lock, 'wx', 0o600);
   try {
@@ -230,17 +238,35 @@ function one({ action, sourceRoot, scope, skillScope, executable, platform, out 
 }
 
 /** Manage support needed by the selected skills, without touching project files. */
-export function supportHooks({ action, sourceRoot, scopes, sets, host, out, executable = process.execPath }) {
+export function supportHooks({
+  action,
+  sourceRoot,
+  scopes,
+  sets,
+  host,
+  out,
+  engines = DEFAULT_HOOK_ENGINE_IDS,
+  hookScopes = null,
+  descriptors = INSTALL_ENGINES,
+  executable = process.execPath,
+}) {
   if (!['link', 'check', 'unlink'].includes(action)) throw new Error(`unknown support hook action '${action}'`);
   if (!selected(sets)) return true;
+  if (action === 'link' || action === 'check') {
+    for (const note of unsupportedHookNotes(engines, descriptors)) out.info(note);
+  }
+  const resolvedHookScopes = hookScopes ?? supportHookScopes(host, engines, descriptors);
   let ok = true;
-  for (const scope of supportHookScopes(host)) {
+  for (const scope of resolvedHookScopes) {
     try {
+      const skillScope = scopes.find(
+        (candidate) => candidate.engine === scope.engine || candidate.engines?.includes(scope.engine),
+      );
       one({
         action,
         sourceRoot,
         scope,
-        skillScope: scopes.find((s) => s.engine === scope.engine),
+        skillScope,
         executable,
         platform: host.platform,
         out,

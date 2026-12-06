@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkReferences, PACKAGE_SKILLS, referencesIn } from './install.mjs';
 import { isWithin } from './paths.mjs';
+import { parseArchiveReleaseUrl, SEMVER, SHA256_HEX } from './plugin-archive-format.mjs';
 import { PAYLOAD_DIRECTORY } from './plugin-payload.mjs';
 
 const EVENTS = ['SessionStart', 'Stop', 'UserPromptSubmit'];
@@ -120,11 +121,15 @@ export function checkPluginPackage({ sourceRoot, out }) {
       typeof claude.owner.name === 'string' && claude.owner.name.trim() !== '',
       `${claudePath}: owner.name is required`,
     );
+    const antigravityPath = '.antigravity-plugin/marketplace.json';
+    const antigravity = read(antigravityPath);
+    fields(antigravity, ['name', 'plugins'], antigravityPath);
     const codexPath = '.agents/plugins/marketplace.json';
     const codex = read(codexPath);
     fields(codex, ['name', 'plugins'], codexPath);
     for (const [catalog, relative] of [
       [claude, claudePath],
+      [antigravity, antigravityPath],
       [codex, codexPath],
     ]) {
       requireCondition(catalog.name === 'peer', `${relative}: marketplace name must be peer`);
@@ -136,7 +141,36 @@ export function checkPluginPackage({ sourceRoot, out }) {
     }
     const source = `./${PAYLOAD_DIRECTORY}`;
     fields(claude.plugins[0], ['name', 'source'], `${claudePath}: plugin`);
-    requireCondition(claude.plugins[0].source === source, `${claudePath}: plugin source must be ${source}`);
+    fields(claude.plugins[0].source, ['source', 'url', 'sha256'], `${claudePath}: plugin source`);
+    requireCondition(
+      claude.plugins[0].source.source === 'archive',
+      `${claudePath}: plugin source.source must be archive`,
+    );
+    requireCondition(
+      parseArchiveReleaseUrl(claude.plugins[0].source.url) !== null,
+      `${claudePath}: plugin source.url must be a GitHub Release HTTPS archive URL for peer-v<semver>.zip`,
+    );
+    requireCondition(
+      typeof claude.plugins[0].source.sha256 === 'string' && SHA256_HEX.test(claude.plugins[0].source.sha256),
+      `${claudePath}: plugin source.sha256 must be a lowercase 64-hex SHA-256 digest`,
+    );
+
+    fields(antigravity.plugins[0], ['name', 'source'], `${antigravityPath}: plugin`);
+    fields(antigravity.plugins[0].source, ['url', 'sha256'], `${antigravityPath}: plugin source`);
+    requireCondition(
+      parseArchiveReleaseUrl(antigravity.plugins[0].source.url) !== null,
+      `${antigravityPath}: plugin source.url must be a GitHub Release HTTPS archive URL for peer-v<semver>.zip`,
+    );
+    requireCondition(
+      typeof antigravity.plugins[0].source.sha256 === 'string' && SHA256_HEX.test(antigravity.plugins[0].source.sha256),
+      `${antigravityPath}: plugin source.sha256 must be a lowercase 64-hex SHA-256 digest`,
+    );
+    requireCondition(
+      antigravity.plugins[0].source.url === claude.plugins[0].source.url &&
+        antigravity.plugins[0].source.sha256 === claude.plugins[0].source.sha256,
+      `${antigravityPath}: archive url and sha256 must match ${claudePath}`,
+    );
+
     fields(codex.plugins[0], ['name', 'source', 'policy', 'category'], `${codexPath}: plugin`);
     requireCondition(
       isDeepStrictEqual(codex.plugins[0].source, { source: 'local', path: source }),
@@ -160,11 +194,43 @@ export function checkPluginPackage({ sourceRoot, out }) {
         `${file} must be absent; use explicit engine manifests and hooks`,
       );
     }
+    const agyManifestPath = '.antigravity-plugin/plugin.json';
+    const agyManifest = read(agyManifestPath);
+    fields(agyManifest, ['name', 'version', 'description'], agyManifestPath);
+    requireCondition(agyManifest.name === 'peer', `${agyManifestPath}: name must be peer`);
+    requireCondition(
+      typeof agyManifest.version === 'string' && SEMVER.test(agyManifest.version),
+      `${agyManifestPath}: version must be a valid semver string`,
+    );
+    requireCondition(
+      typeof agyManifest.description === 'string' && agyManifest.description.trim() !== '',
+      `${agyManifestPath}: description is required`,
+    );
     for (const engine of ['codex', 'claude']) {
       const manifestPath = `.${engine}-plugin/plugin.json`;
       const manifest = read(manifestPath);
-      fields(manifest, ['name', 'description', 'hooks', ...(engine === 'codex' ? ['skills'] : [])], manifestPath);
+      fields(
+        manifest,
+        [
+          'name',
+          ...(engine === 'claude' ? ['version'] : []),
+          'description',
+          'hooks',
+          ...(engine === 'codex' ? ['skills'] : []),
+        ],
+        manifestPath,
+      );
       requireCondition(manifest.name === 'peer', `${manifestPath}: name must be peer`);
+      if (engine === 'claude') {
+        requireCondition(
+          typeof manifest.version === 'string' && SEMVER.test(manifest.version),
+          `${manifestPath}: version must be a valid semver string`,
+        );
+        requireCondition(
+          manifest.version === agyManifest.version,
+          `${manifestPath}: version '${manifest.version}' must match ${agyManifestPath} ('${agyManifest.version}')`,
+        );
+      }
       requireCondition(
         typeof manifest.description === 'string' && manifest.description.trim() !== '',
         `${manifestPath}: description is required`,

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hookConfig } from '../lib/successor.mjs';
-import { supportHookScopes } from '../lib/paths.mjs';
+import { HOOK_RECEIPT_NAME, INSTALL_ENGINES, supportHookScopes } from '../lib/install-engines.mjs';
+import { runInstall } from '../install.mjs';
 
 const root = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aw support é-')));
@@ -20,11 +21,24 @@ const write = (file, value) => {
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const settings = (home) => [path.join(home, '.codex/hooks.json'), path.join(home, '.claude/settings.json')];
 function run(home, action, set = 'workflow', overrides = {}) {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: '', CLAUDE_CONFIG_DIR: '', ...overrides };
-  return spawnSync(process.execPath, [path.join(root, 'tools/install.mjs'), action, ...(set ? [set] : [])], {
-    env,
-    encoding: 'utf8',
-  });
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    PATH: '',
+    Path: '',
+    CODEX_HOME: '',
+    CLAUDE_CONFIG_DIR: '',
+    ...overrides,
+  };
+  return spawnSync(
+    process.execPath,
+    [path.join(root, 'tools/install.mjs'), action, ...(set ? [set] : []), '--engine', 'codex', '--engine', 'claude'],
+    {
+      env,
+      encoding: 'utf8',
+    },
+  );
 }
 const success = (result) => assert.equal(result.status, 0, result.stderr);
 const foreignGroup = { matcher: '*', hooks: [{ type: 'command', command: 'echo unrelated' }] };
@@ -175,10 +189,74 @@ test('configuration-directory overrides affect hooks without relocating Codex sk
   success(run(home, 'link', 'workflow', env));
   success(run(home, 'check', 'workflow', env));
   assert.ok(fs.existsSync(path.join(env.CODEX_HOME, 'hooks.json')));
+  assert.ok(fs.existsSync(path.join(env.CODEX_HOME, HOOK_RECEIPT_NAME)));
   assert.ok(fs.existsSync(path.join(env.CLAUDE_CONFIG_DIR, 'settings.json')));
+  assert.ok(fs.existsSync(path.join(env.CLAUDE_CONFIG_DIR, HOOK_RECEIPT_NAME)));
   assert.ok(fs.existsSync(path.join(home, '.agents/skills/successor')));
-  for (const file of settings(home)) assert.equal(fs.existsSync(file), false);
+  for (const file of settings(home)) {
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(path.join(path.dirname(file), HOOK_RECEIPT_NAME)), false);
+  }
   success(run(home, 'unlink', 'workflow', env));
+  assert.equal(fs.existsSync(path.join(env.CODEX_HOME, HOOK_RECEIPT_NAME)), false);
+  assert.equal(fs.existsSync(path.join(env.CLAUDE_CONFIG_DIR, HOOK_RECEIPT_NAME)), false);
+});
+
+test('CLI pipeline writes, checks, discovers and removes both hook settings and receipt at a nondefault descriptor-resolved location', () => {
+  const home = path.join(scratch, 'custom-descriptor');
+  const customSkillDir = path.join(home, 'custom-skills');
+  const customSettingsFile = path.join(home, 'custom-settings', 'engine-hooks.json');
+  const customReceiptFile = path.join(home, 'custom-receipts', 'custom-ownership-receipt.json');
+  fs.mkdirSync(home, { recursive: true });
+
+  const descriptors = INSTALL_ENGINES.map((engine) =>
+    engine.id !== 'claude'
+      ? engine
+      : {
+          ...engine,
+          skillDir: () => customSkillDir,
+          configDirs: () => [path.join(home, 'custom-config')],
+          hookScope: () => ({
+            engine: 'claude',
+            file: customSettingsFile,
+            receiptFile: customReceiptFile,
+          }),
+        },
+  );
+  const host = { platform: process.platform, env: {}, home };
+  const runCustom = (argv) => {
+    const stdout = [];
+    const stderr = [];
+    const status = runInstall(argv, {
+      host,
+      sourceRoot: root,
+      descriptors,
+      hasCommand: () => false,
+      out: { info: (line) => stdout.push(line), error: (line) => stderr.push(line) },
+    });
+    return { status, stdout: stdout.join('\n'), stderr: stderr.join('\n') };
+  };
+
+  const linked = runCustom(['link', 'workflow', '--engine', 'claude']);
+  assert.equal(linked.status, 0, linked.stderr);
+  assert.equal(fs.existsSync(customSettingsFile), true, 'hook settings written to descriptor-resolved file');
+  assert.equal(fs.existsSync(customReceiptFile), true, 'receipt written to descriptor-resolved receiptFile');
+  assert.equal(
+    fs.existsSync(path.join(path.dirname(customSettingsFile), HOOK_RECEIPT_NAME)),
+    false,
+    'installer must not invent a sibling default receipt beside customSettingsFile',
+  );
+  assert.equal(fs.existsSync(path.join(home, '.claude')), false, 'default ~/.claude remains untouched');
+
+  // Auto-detect check discovers claude via the descriptor-resolved custom receipt and skill links.
+  const checked = runCustom(['check', 'workflow']);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.match(checked.stdout, /engines detected: claude \(existing ownership receipt, existing skill links\)/);
+
+  const unlinked = runCustom(['unlink', 'workflow']);
+  assert.equal(unlinked.status, 0, unlinked.stderr);
+  assert.equal(fs.existsSync(customReceiptFile), false, 'custom receipt removed on unlink');
+  assert.deepEqual(read(customSettingsFile), {});
 });
 
 test('installer lock refuses overlap without modifying settings or removing the other lock', () => {
@@ -222,10 +300,20 @@ test('installed command works outside the source repository and stays inert for 
 test('user hook destinations follow native platform rules and explicit config homes', () => {
   // external-ref: the fixture names a synthetic home path to test platform-specific path handling
   assert.deepEqual(supportHookScopes({ platform: 'win32', home: 'C:\\Users\\Ada', env: {} }), [
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    { engine: 'codex', file: 'C:\\Users\\Ada\\.codex\\hooks.json' },
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    { engine: 'claude', file: 'C:\\Users\\Ada\\.claude\\settings.json' },
+    {
+      engine: 'codex',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      file: 'C:\\Users\\Ada\\.codex\\hooks.json',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      receiptFile: `C:\\Users\\Ada\\.codex\\${HOOK_RECEIPT_NAME}`,
+    },
+    {
+      engine: 'claude',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      file: 'C:\\Users\\Ada\\.claude\\settings.json',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      receiptFile: `C:\\Users\\Ada\\.claude\\${HOOK_RECEIPT_NAME}`,
+    },
   ]);
   assert.deepEqual(
     supportHookScopes({
@@ -235,8 +323,8 @@ test('user hook destinations follow native platform rules and explicit config ho
       env: { CODEX_HOME: '/cfg/codex', CLAUDE_CONFIG_DIR: '/cfg/claude' },
     }),
     [
-      { engine: 'codex', file: '/cfg/codex/hooks.json' },
-      { engine: 'claude', file: '/cfg/claude/settings.json' },
+      { engine: 'codex', file: '/cfg/codex/hooks.json', receiptFile: `/cfg/codex/${HOOK_RECEIPT_NAME}` },
+      { engine: 'claude', file: '/cfg/claude/settings.json', receiptFile: `/cfg/claude/${HOOK_RECEIPT_NAME}` },
     ],
   );
   assert.throws(

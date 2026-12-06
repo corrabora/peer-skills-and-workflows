@@ -1,14 +1,12 @@
 # Plan: Antigravity support
 
-Status: architectural direction accepted by the operator on 2026-11-29 (hybrid
-release-archive distribution accepted on 2026-12-04); Increment 1 delivered on
-commit `f995146b4e9ddf6f3ea89d77b9b951657af50e59`; Increment 2 is ready and
-specified in
-[02-native-plugin-marketplace-and-installer.md](02-native-plugin-marketplace-and-installer.md).
-This planning document supplies no implementation, commit or publication
-release. Increment 1 is documented in
-[01-portability-binding-and-harness.md](01-portability-binding-and-harness.md);
-Increment 3 remains scoped below and needs contract refinement before starting.
+The operator accepted the architecture on 2026-11-29 and chose hybrid
+release-archive distribution on 2026-12-04.
+[Increment 1](01-portability-binding-and-harness.md) landed in commit
+`f995146b4e9ddf6f3ea89d77b9b951657af50e59`. The Phase 02 landing commit
+delivers the [native plugin, hybrid release archive, catalogs and linked
+installer](02-native-plugin-marketplace-and-installer.md). Increment 3 needs
+contract refinement before starting.
 
 ## Objective and scope
 
@@ -108,7 +106,7 @@ preserving existing Claude Code and Codex behavior and invariants.
 | Increment | Independent outcome | Readiness and dependencies |
 | --- | --- | --- |
 | [01: portability, binding and behavioral harness](01-portability-binding-and-harness.md) | Workflow skill descriptions, multi-engine peer companion policy, `GEMINI.md`/`.gemini/` binding discovery, and an opt-in `antigravity` adapter in `tests/skills/` | Delivered (`f995146b4e9ddf6f3ea89d77b9b951657af50e59`). |
-| [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Ready; builds on Increment 1's `plugins/peer` payload and [docs/installation.md](../../installation.md). |
+| [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Delivered in the Phase 02 landing commit. The [installation guide](../../installation.md) records the tested routes and pending production check. |
 | 03: `successor` observer, capture and lifecycle hooks | Antigravity transcript observer (`transcript.jsonl` + `transcript_full.jsonl`), camelCase hook adapter, `plugins/peer/hooks.json` (verified ignored by Claude and Codex) and `~/.gemini/config/hooks.json` linked hook management | Scoped; depends on Increment 2's native plugin manifest and installer engine detection. Requires live `/compact`, subagent and hook-delivery verification before claiming support. |
 
 ## Whole-plan acceptance
