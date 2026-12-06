@@ -14,8 +14,7 @@ import { spawnLimited } from '../test-spawn.mjs';
 /** A fixture repository with its own configuration, templates and author. */
 export function repository(t) {
   const outer = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'evidence candidate é-')));
-  // Windows can briefly hold the fixture directory open after Git exits.
-  t.after(() => fs.rmSync(outer, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => fs.rmSync(outer, { recursive: true, force: true }));
   const root = path.join(outer, 'repository');
   fs.mkdirSync(root);
   const emptyConfig = path.join(outer, 'empty-config');

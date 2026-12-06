@@ -69,9 +69,19 @@ test('raw status and staged diff are retained completely above the parsed-output
 
 test('the same output read in memory is refused at the named bound with the command, the bound and a next action', (t) => {
   const fixture = largeStagedCandidate(t);
+  let env = fixture.env;
+  if (process.platform === 'win32') {
+    // Git for Windows' launcher spawns a child that can hold the fixture
+    // directory open when spawnSync kills the launcher at the buffer limit.
+    const bin = path.resolve(fixture.git(['--exec-path']), '..', '..', 'bin');
+    if (fs.existsSync(path.join(bin, 'git.exe'))) {
+      const pathKey = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
+      env = { ...env, [pathKey]: `${bin}${path.delimiter}${env[pathKey] ?? ''}` };
+    }
+  }
   let failure;
   try {
-    gitBytes(fixture.root, STAGED_DIFF, fixture.env);
+    gitBytes(fixture.root, STAGED_DIFF, env);
   } catch (error) {
     failure = error;
   }
