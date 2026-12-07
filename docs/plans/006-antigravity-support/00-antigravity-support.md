@@ -5,8 +5,9 @@ release-archive distribution on 2026-12-04.
 [Increment 1](01-portability-binding-and-harness.md) landed in commit
 `f995146b4e9ddf6f3ea89d77b9b951657af50e59`. The Phase 02 landing commit
 delivers the [native plugin, hybrid release archive, catalogs and linked
-installer](02-native-plugin-marketplace-and-installer.md). Increment 3 needs
-contract refinement before starting.
+installer](02-native-plugin-marketplace-and-installer.md). It merged in
+`613a95dcad36cf2e5b59afeafcb984058a6a07d7` and shipped in `v0.1.0`.
+[Increment 3](03-antigravity-successor.md) is ready for implementation.
 
 ## Objective and scope
 
@@ -27,6 +28,10 @@ preserving existing Claude Code and Codex behavior and invariants.
   keeps the package focused on engines usable across both standalone and
   Orca-orchestrated workflows and avoids introducing `hooks/hooks.json` into
   `plugins/peer` where Claude Code and Codex would auto-discover it.
+- **Excluded:** Windows native installation and archive verification. The
+  [Phase 02 scope decision](02-native-plugin-marketplace-and-installer.md#settled-findings-and-remaining-limits)
+  places those checks outside Plan 006. Phase 03's native acceptance target
+  is the Antigravity CLI on macOS.
 
 ## Accepted direction and governing constraints
 
@@ -71,17 +76,12 @@ preserving existing Claude Code and Codex behavior and invariants.
   reports which engines were detected or skipped and why, and accepts an
   explicit `--engine` override. Detection stays behind an injectable host seam
   so offline tests remain deterministic.
-- **Native Antigravity hook and transcript semantics:** Antigravity native
-  plugins load hooks strictly from `<plugin_dir>/hooks.json`; linked global
-  hooks live in `~/.gemini/config/hooks.json` as a named-hook map with flat
-  handler arrays for non-tool events (`SessionStart`, `PreInvocation`, `Stop`).
-  Hook payloads use camelCase protojson (`conversationId`, `hookEventName`,
-  `transcriptPath`, `continuationActive`, `invocationNum`, `cwd`),
-  `injectSteps` for context injection, and `decision: "continue"` for `Stop`.
-  Because `PreInvocation` runs before every model step in a tool loop,
-  reminders must be gated to avoid context spam. Transcripts live under
-  `~/.gemini/<product>/brain/<conversationId>/.system_generated/logs/` with
-  truncated long fields preserved in `transcript_full.jsonl`.
+- **Native Antigravity hook and transcript semantics:** Support both the
+  plugin-local hook definition and linked user hooks. Bind succession to the
+  root conversation and its original input, including full text when the
+  primary transcript truncates a field. Verify the native lifecycle,
+  compaction and transcript contracts in
+  [Increment 3](03-antigravity-successor.md#contract).
 - **Structural boundaries:** Adding a third engine touches `tools/lib/` and
   `tests/skills/lib/` modules that currently branch on `claude` and `codex`.
   Introduce clean engine-adapter collaborators under
@@ -106,8 +106,8 @@ preserving existing Claude Code and Codex behavior and invariants.
 | Increment | Independent outcome | Readiness and dependencies |
 | --- | --- | --- |
 | [01: portability, binding and behavioral harness](01-portability-binding-and-harness.md) | Workflow skill descriptions, multi-engine peer companion policy, `GEMINI.md`/`.gemini/` binding discovery, and an opt-in `antigravity` adapter in `tests/skills/` | Delivered (`f995146b4e9ddf6f3ea89d77b9b951657af50e59`). |
-| [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Delivered in the Phase 02 landing commit. The [installation guide](../../installation.md) records the tested routes and pending production check. |
-| 03: `successor` observer, capture and lifecycle hooks | Antigravity transcript observer (`transcript.jsonl` + `transcript_full.jsonl`), camelCase hook adapter, `plugins/peer/hooks.json` (verified ignored by Claude and Codex) and `~/.gemini/config/hooks.json` linked hook management | Scoped; depends on Increment 2's native plugin manifest and installer engine detection. Requires live `/compact`, subagent and hook-delivery verification before claiming support. |
+| [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Delivered in merge `613a95d` and release `v0.1.0`. The [installation guide](../../installation.md) records the native routes exercised before release. |
+| [03: Antigravity succession](03-antigravity-successor.md) | Root transcript observation and source capture, session-scoped lifecycle reminders for native and linked installs, and a verified Orca transfer | Ready for implementation. Depends on Increment 2's payload, release and installer contracts. |
 
 ## Whole-plan acceptance
 
@@ -147,13 +147,10 @@ Maintained behavior is owned by the contracts in the ownership table above and
 repository's [selected quality profiles](../../../.quality/config.json) and
 applicable [local quality rubrics](../../qualities/README.md).
 
-Local inspection against `agy` on macOS confirmed `agy --help` headless flags,
+The initial plan's local inspection against `agy` on macOS confirmed `agy --help` headless flags,
 `agy plugin validate` diagnostics against the current catalogs and `plugins/peer`,
 `~/.agents/skills` discovery in an active `agy` session, `transcript.jsonl`
 `USER_INPUT` and `truncated_fields` shapes, and `orca orchestration worker-start --help`
-support for `--agent antigravity`. No implementation, live `agy -p` suite run,
-`/compact` transcript capture, or plugin install has been executed by this
-planning task.
-
-Proposed planning commit subject:
-`docs(planning): add antigravity support plan and open peer-companions keys`
+support for `--agent antigravity`. The [Phase 02 installation record](02-native-plugin-marketplace-and-installer.md#settled-findings-and-remaining-limits)
+describes the installed CLI path. Phase 03 still needs native evidence for
+succession, including completed compaction, hook delivery and root identity.
