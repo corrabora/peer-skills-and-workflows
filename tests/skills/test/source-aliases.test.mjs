@@ -452,7 +452,7 @@ test('inspectAttempt resolves the aliases from the source root and records them 
     claudeEvents([['Read', { file_path: LINK_PATH }, numbered(`${HEADER}\n\n${GUIDANCE_TEXT}`)]]),
   );
   assert.equal(local.verdict, 'pass');
-  assert.equal(local.classifier.version, 9);
+  assert.equal(local.classifier.version, 11);
   assert.deepEqual(local.classifier.sourceAliases, { [GUIDANCE]: [{ ...ALIAS, header: HEADER }] });
   assert.deepEqual(
     local.classifier.sourceSignatures,
@@ -604,7 +604,7 @@ test('end to end through the fake engine on both engines: alias reads pass, a st
       assert.equal(record.verdict, expected[record.case], `${record.case} on ${engine}`);
       const inspection = readJson(path.join(runDir, 'attempts', record.case, engine, '001', 'inspection.json'));
       const read = inspection.sourceReads[GUIDANCE];
-      assert.equal(inspection.classifier.version, 9);
+      assert.equal(inspection.classifier.version, 11);
       assert.deepEqual(
         inspection.classifier.sourceAliases[GUIDANCE].map((alias) => [alias.skill, alias.status, alias.header]),
         [

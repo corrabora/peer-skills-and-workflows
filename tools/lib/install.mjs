@@ -366,6 +366,35 @@ export function link({ sourceRoot, scopes, sets, platform = process.platform, ou
   return ok;
 }
 
+/** Shared target enumeration for unlink preflight and removal. */
+function unlinkTargets({ sourceRoot, scopes, sets }) {
+  const targets = [];
+  for (const { dir } of scopes) {
+    for (const { skill } of selected(sets, false)) {
+      targets.push({
+        dir,
+        skill,
+        dest: path.join(dir, skill),
+        expected: path.join(sourceRoot, 'skills', skill),
+      });
+    }
+  }
+  return targets;
+}
+
+/** Read-only preflight returning owned skill links that `unlink` would remove. */
+export function ownedLinksForUnlink({
+  sourceRoot,
+  scopes,
+  sets,
+  platform = process.platform,
+  hasOwnedLink = isOwnedLink,
+}) {
+  return unlinkTargets({ sourceRoot, scopes, sets })
+    .filter(({ dest, expected }) => hasOwnedLink(dest, expected, platform))
+    .map(({ dir, skill, dest }) => ({ dir, skill, dest }));
+}
+
 /**
  * Remove every link of the selected sets into this checkout. Other entries at
  * skill destinations, including entries that cannot be inspected, are reported
@@ -374,17 +403,14 @@ export function link({ sourceRoot, scopes, sets, platform = process.platform, ou
  * unknown-name throw.
  */
 export function unlink({ sourceRoot, scopes, sets, platform = process.platform, out }) {
-  for (const { dir } of scopes) {
-    for (const { skill } of selected(sets, false)) {
-      const dest = path.join(dir, skill);
-      if (isOwnedLink(dest, path.join(sourceRoot, 'skills', skill), platform)) {
-        removeLink(dest, platform);
-        out.info(`removed ${dest}`);
-        continue;
-      }
-      const found = occupant(dest);
-      if (found) out.error(`kept    ${dest}: ${found}`);
+  for (const { dest, expected } of unlinkTargets({ sourceRoot, scopes, sets })) {
+    if (isOwnedLink(dest, expected, platform)) {
+      removeLink(dest, platform);
+      out.info(`removed ${dest}`);
+      continue;
     }
+    const found = occupant(dest);
+    if (found) out.error(`kept    ${dest}: ${found}`);
   }
   return true;
 }

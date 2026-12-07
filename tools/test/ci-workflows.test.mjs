@@ -102,3 +102,58 @@ test('the collector workflow keeps its three operating systems, both Node versio
   for (const file of files.filter((name) => !name.includes('*')))
     assert.ok(fs.existsSync(path.join(root, file)), `${file} exists`);
 });
+
+test('the PR merge gate enforces archive digest parity on release PRs while staying read-only', () => {
+  const gate = workflow('gate.yml');
+  assert.deepEqual(gate.permissions, { contents: 'read' });
+  const steps = gate.jobs.gate.steps;
+  const parity = steps.find((step) =>
+    step.run?.includes('node tools/check-release-pr.mjs --base "$BASE_SHA" --repo "${GITHUB_REPOSITORY}"'),
+  );
+  assert.ok(parity, 'gate runs fail-closed release PR check with hosted repository lookup on release PRs');
+  assert.match(parity.if ?? '', /pull_request/);
+  assert.ok(parity.env?.GH_TOKEN, 'read-only PR gate passes GH_TOKEN for GitHub release asset lookup');
+});
+
+test('the post-merge release workflow publishes deterministic archives on main with least privilege and pinned actions', () => {
+  const release = workflow('release.yml');
+  assert.deepEqual(release.on.push.branches, ['main']);
+  assert.ok('workflow_dispatch' in release.on);
+  assert.equal(
+    release.jobs.release.if,
+    "github.ref == 'refs/heads/main'",
+    'release job is guarded to refs/heads/main even on manual workflow_dispatch',
+  );
+  assert.deepEqual(release.permissions, { contents: 'read' });
+  assert.deepEqual(release.jobs.release.permissions, { contents: 'write' });
+  const gateUses = workflow('gate.yml')
+    .jobs.gate.steps.map((step) => step.uses)
+    .filter(Boolean);
+  const releaseSteps = release.jobs.release.steps;
+  assert.deepEqual(
+    releaseSteps.map((step) => step.uses).filter(Boolean),
+    gateUses,
+    'release workflow uses the same pinned actions as the gate',
+  );
+  const runs = releaseSteps.map((step) => step.run ?? '').join('\n');
+  assert.ok(runs.includes(LINT_INSTALL), 'installs authoring toolchain before verification');
+  assert.ok(runs.includes('node tools/verify.mjs'), 'runs full offline verification before publishing');
+  assert.ok(runs.includes('node tools/check-release-state.mjs'), 'verifies confirmed release absence and tag target');
+  assert.ok(runs.includes('node tools/package-plugin.mjs --check-release --tag'), 'fails closed on digest mismatch');
+  assert.ok(runs.includes('gh release create'), 'publishes release zip and SHA256SUMS to GitHub Releases');
+  const buildStep = releaseSteps.find((step) => step.name === 'Build deterministic release archive');
+  const publishStep = releaseSteps.find((step) => step.name === 'Publish GitHub Release');
+  assert.ok(
+    buildStep?.run?.includes('--out "${RUNNER_TEMP}/release/${{ steps.check.outputs.asset }}"'),
+    'build step consumes canonical asset output from check-release-state',
+  );
+  assert.ok(
+    publishStep?.run?.includes('"${RUNNER_TEMP}/release/${{ steps.check.outputs.asset }}"'),
+    'publish step consumes canonical asset output from check-release-state',
+  );
+  assert.equal(
+    runs.includes('peer-${{ steps.check.outputs.tag }}.zip'),
+    false,
+    'release workflow does not reconstruct the archive filename outside check-release-state',
+  );
+});

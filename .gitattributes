@@ -1,1 +1,18 @@
-plugins/peer/** linguist-generated=true
+# Enforce LF line endings on archive text inputs and their authoring sources
+# so deterministic release archives produce identical SHA-256 digests across
+# macOS, Linux and Windows checkouts.
+LICENSE text eol=lf
+README.md text eol=lf
+package.json text eol=lf
+defaults.yaml text eol=lf
+.antigravity-plugin/** text eol=lf
+.claude-plugin/** text eol=lf
+.codex-plugin/** text eol=lf
+.agents/** text eol=lf
+hooks/** text eol=lf
+skills/** text eol=lf
+workflow/** text eol=lf
+tools/** text eol=lf
+docs/** text eol=lf
+plugins/peer/** text eol=lf linguist-generated=true
+*.zip binary

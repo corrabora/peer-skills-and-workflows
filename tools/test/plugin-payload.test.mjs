@@ -69,7 +69,11 @@ test('the complete gate rejects a payload that differs from its authoring source
 test('package validation rejects a runtime reference omitted from an otherwise current payload', () => {
   const source = path.join(scratch, 'runtime-reference');
   for (const part of PAYLOAD_PARTS) fs.cpSync(path.join(root, part), path.join(source, part), { recursive: true });
-  for (const catalog of ['.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json']) {
+  for (const catalog of [
+    '.agents/plugins/marketplace.json',
+    '.antigravity-plugin/marketplace.json',
+    '.claude-plugin/marketplace.json',
+  ]) {
     const destination = path.join(source, catalog);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(root, catalog), destination);
@@ -103,7 +107,11 @@ test('package validation rejects a runtime reference omitted from an otherwise c
 test('runtime reference traversal rejects an aliased target before reading it', () => {
   const source = path.join(scratch, 'runtime-alias');
   for (const part of PAYLOAD_PARTS) fs.cpSync(path.join(root, part), path.join(source, part), { recursive: true });
-  for (const catalog of ['.agents/plugins/marketplace.json', '.claude-plugin/marketplace.json']) {
+  for (const catalog of [
+    '.agents/plugins/marketplace.json',
+    '.antigravity-plugin/marketplace.json',
+    '.claude-plugin/marketplace.json',
+  ]) {
     const destination = path.join(source, catalog);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.copyFileSync(path.join(root, catalog), destination);

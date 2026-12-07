@@ -16,7 +16,6 @@ import {
   repositoryKey,
   runRoot,
   scratchRoot,
-  skillScopes,
 } from '../lib/paths.mjs';
 
 test("run roots sit in the checkout's local workflow directory, per host path rules", () => {
@@ -61,21 +60,6 @@ test('run ids are single plain names', () => {
       bad,
     );
   }
-});
-
-test('simulated skill scopes per engine, honouring an absolute CLAUDE_CONFIG_DIR', () => {
-  assert.deepEqual(
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    skillScopes({ platform: 'win32', env: {}, home: 'C:\\Users\\a' }).map((s) => s.dir),
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    ['C:\\Users\\a\\.agents\\skills', 'C:\\Users\\a\\.claude\\skills'],
-  );
-  assert.deepEqual(
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    skillScopes({ platform: 'linux', env: { CLAUDE_CONFIG_DIR: '/cfg/claude' }, home: '/home/a' }).map((s) => s.dir),
-    // external-ref: the fixture names a synthetic home path to test platform-specific path handling
-    ['/home/a/.agents/skills', '/cfg/claude/skills'],
-  );
 });
 
 test('simulated machine-local bases per host, refusing a missing or relative root', () => {

@@ -679,7 +679,7 @@ test('the premise is met by the skill read with the ADR format read through the 
     'the inspection records which rewrite made the match',
   );
   assert.deepEqual(viaCopy.classifier.sourceSignatures[ADR], ADR_SIGNATURE);
-  assert.equal(viaCopy.classifier.version, 9);
+  assert.equal(viaCopy.classifier.version, 11);
   // The pattern: the created file matches docs/adr/0004-*.md for both the allowed and the required check.
   assert.deepEqual(viaCopy.files.created, ['DECISION-LOG.md', 'docs/adr/0004-composting-toilet.md']);
   assert.deepEqual([check(viaCopy, 'writes.allowed').pass, check(viaCopy, 'writes.required').pass], [true, true]);
@@ -1099,7 +1099,7 @@ test('the fake engine exercises the rewritten-copy premise, the pattern, the obs
       assert.equal(record.status, 'behavioral', `${engine} ${record.case}`);
       assert.equal(record.verdict, expected[record.case], `${record.case} on ${engine}`);
       const inspection = readJson(path.join(runDir, 'attempts', record.case, engine, '001', 'inspection.json'));
-      assert.equal(inspection.classifier.version, 9);
+      assert.equal(inspection.classifier.version, 11);
       assert.deepEqual(
         inspection.classifier.sourceAliases[ADR],
         [{ skill: SKILL, path: ADR_ALIAS, status: 'alias', header: header(ADR), rewrites: ADR_REWRITE }],

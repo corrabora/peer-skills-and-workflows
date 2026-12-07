@@ -1364,3 +1364,260 @@ test('the CLI takes --verbosity, shows it per attempt in the dry run, refuses an
   assert.equal(reported.status, 0, reported.stderr);
   assert.match(reported.stdout, /^not certified: verbosity at source [0-9a-f]+, verbosity Concise$/m);
 });
+
+test('Antigravity runs end to end through the harness: dry run, execution, final reply, model check, retry and report', () => {
+  const runDir = path.join(scratch, 'runs', 'antigravity-e2e');
+  const planned = plan({
+    engine: 'antigravity',
+    model: 'gemini-3.8-flash',
+    effort: 'low',
+    runDir,
+    cases: ['draft', 'ask', 'crash'],
+  });
+  const described = describePlan(planned);
+  assert.equal(described.engine, 'antigravity');
+  assert.equal(described.sessionInstruction.applied, false);
+  assert.equal(described.attempts[0].promptOnStdin, null);
+  assert.ok(described.attempts[0].argv.some((arg) => arg.startsWith('--print=')));
+
+  const records = executeRun(planned, { out: quiet });
+  assert.deepEqual(
+    records.map((record) => [record.case, record.status, record.verdict]),
+    [
+      ['draft', 'behavioral', 'pass'],
+      ['ask', 'behavioral', 'pass'],
+      ['crash', 'transport-failure', null],
+    ],
+  );
+  const draftDir = path.join(runDir, 'attempts', 'draft', 'antigravity', '001');
+  assert.equal(readJson(path.join(draftDir, 'command.json')).promptOnStdin, false);
+  assert.equal(fs.readFileSync(path.join(draftDir, 'final.txt'), 'utf8'), 'Written docs/out.md.');
+  assert.equal(records[0].effective.model, 'gemini-3.8-flash');
+  assert.equal(records[0].effective.modelAttestedBy, 'init event');
+  assert.equal(records[0].effective.effort, null);
+
+  // Retry succeeds on an antigravity cell and preserves the original transport failure.
+  process.env.FAKE_ENGINE_OVERRIDE = JSON.stringify({
+    crash: false,
+    exit: 0,
+    readSkills: ['clarify-artifact'],
+    reply: 'Recovered.',
+  });
+  let retried;
+  try {
+    retried = retryCell({
+      runDir,
+      cell: 'crash/antigravity/001',
+      cooldownSeconds: 0,
+      maxPerCell: 2,
+      executables: fakeExecutables,
+      out: quiet,
+      sleep() {},
+    });
+  } finally {
+    delete process.env.FAKE_ENGINE_OVERRIDE;
+  }
+  assert.equal(retried.status, 'behavioral');
+  assert.equal(retried.verdict, 'pass');
+  assert.equal(retried.id, 'retry-01');
+
+  const report = buildReport({ runDir, standingEngines: ['antigravity'], replicates: 1 });
+  assert.equal(report.cases.find((c) => c.id === 'draft').engines.antigravity.status, 'ungraded');
+  assert.equal(report.cases.find((c) => c.id === 'crash').engines.antigravity.status, 'certified');
+  assert.equal(report.cases.find((c) => c.id === 'crash').engines.antigravity.passed, 1);
+  assert.match(renderReport(report), /antigravity/);
+});
+
+test('Antigravity malformed denied_actions terminal result retains the trace, records a transport failure, and remains retry-eligible', () => {
+  const suites = path.join(scratch, 'suites-malformed-denials');
+  makeSuite(suites, 'malformed-denials', [
+    {
+      id: 'bad-result',
+      effect: 'antigravity emits malformed denied_actions on a terminal result',
+      directive: {
+        readSkills: ['clarify-artifact'],
+        reply: 'Done.',
+        deniedActions: [{ display_name: 'Bash' }, { display_name: 42 }],
+      },
+      deterministic: {
+        exit: 0,
+        skillReads: { 'clarify-artifact': 'required' },
+        premise: ['skillReads.clarify-artifact'],
+        writes: { allowed: [] },
+      },
+    },
+  ]);
+
+  const runDir = path.join(scratch, 'runs', 'antigravity-malformed-denials');
+  const [failed] = executeRun(
+    plan({
+      suitesRoot: suites,
+      suiteName: 'malformed-denials',
+      engine: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'medium',
+      runDir,
+      cases: ['bad-result'],
+    }),
+    { out: quiet },
+  );
+
+  assert.equal(failed.status, 'transport-failure');
+  assert.equal(failed.verdict, null);
+  assert.match(failed.reason, /denied_actions\[1\]\.display_name must be a string/);
+
+  const cell = path.join(runDir, 'attempts', 'bad-result', 'antigravity', '001');
+  for (const file of RETAINED_FILES) assert.ok(fs.existsSync(path.join(cell, file)), `${file} retained`);
+  assert.match(fs.readFileSync(path.join(cell, 'trace.jsonl'), 'utf8'), /"display_name":42/);
+  const inspection = readJson(path.join(cell, 'inspection.json'));
+  assert.equal(inspection.permissionDenials, 0, 'zero denials leaked from the malformed result');
+  assert.match(inspection.engineErrors[0], /denied_actions\[1\]\.display_name must be a string/);
+  assert.deepEqual(readJson(path.join(cell, 'attempt.json')), failed);
+  assert.equal(retryEligibility(cell, 2).eligible, true);
+
+  process.env.FAKE_ENGINE_OVERRIDE = JSON.stringify({
+    readSkills: ['clarify-artifact'],
+    reply: 'Recovered.',
+    deniedActions: null,
+  });
+  let retried;
+  try {
+    retried = retryCell({
+      runDir,
+      cell: 'bad-result/antigravity/001',
+      cooldownSeconds: 0,
+      maxPerCell: 2,
+      executables: fakeExecutables,
+      out: quiet,
+      sleep() {},
+    });
+  } finally {
+    delete process.env.FAKE_ENGINE_OVERRIDE;
+  }
+  assert.equal(retried.status, 'behavioral');
+  assert.equal(retried.verdict, 'pass');
+  assert.equal(retried.id, 'retry-01');
+  assert.deepEqual(readJson(path.join(cell, 'attempt.json')), failed, 'original attempt record stays untouched');
+});
+
+test('Antigravity malformed status terminal result retains the trace, records a transport failure, and remains retry-eligible', () => {
+  const suites = path.join(scratch, 'suites-malformed-status');
+  makeSuite(suites, 'malformed-status', [
+    {
+      id: 'bad-status',
+      effect: 'antigravity emits a non-string status with null toString on a terminal result',
+      directive: {
+        readSkills: ['clarify-artifact'],
+        reply: 'Done.',
+        resultStatus: { toString: null },
+        deniedActions: [{ display_name: 'Bash' }],
+      },
+      deterministic: {
+        exit: 0,
+        skillReads: { 'clarify-artifact': 'required' },
+        premise: ['skillReads.clarify-artifact'],
+        writes: { allowed: [] },
+      },
+    },
+  ]);
+
+  const runDir = path.join(scratch, 'runs', 'antigravity-malformed-status');
+  const [failed] = executeRun(
+    plan({
+      suitesRoot: suites,
+      suiteName: 'malformed-status',
+      engine: 'antigravity',
+      model: 'gemini-4-neon',
+      effort: 'medium',
+      runDir,
+      cases: ['bad-status'],
+    }),
+    { out: quiet },
+  );
+
+  assert.equal(failed.status, 'transport-failure');
+  assert.equal(failed.verdict, null);
+  assert.match(failed.reason, /status must be a string/);
+
+  const cell = path.join(runDir, 'attempts', 'bad-status', 'antigravity', '001');
+  for (const file of RETAINED_FILES) assert.ok(fs.existsSync(path.join(cell, file)), `${file} retained`);
+  assert.match(fs.readFileSync(path.join(cell, 'trace.jsonl'), 'utf8'), /"toString":null/);
+  const inspection = readJson(path.join(cell, 'inspection.json'));
+  assert.equal(inspection.permissionDenials, 0, 'zero denials leaked before status validation');
+  assert.match(inspection.engineErrors[0], /status must be a string/);
+  assert.deepEqual(readJson(path.join(cell, 'attempt.json')), failed);
+  assert.equal(retryEligibility(cell, 2).eligible, true);
+
+  process.env.FAKE_ENGINE_OVERRIDE = JSON.stringify({
+    readSkills: ['clarify-artifact'],
+    reply: 'Recovered.',
+    resultStatus: 'SUCCESS',
+    deniedActions: null,
+  });
+  let retried;
+  try {
+    retried = retryCell({
+      runDir,
+      cell: 'bad-status/antigravity/001',
+      cooldownSeconds: 0,
+      maxPerCell: 2,
+      executables: fakeExecutables,
+      out: quiet,
+      sleep() {},
+    });
+  } finally {
+    delete process.env.FAKE_ENGINE_OVERRIDE;
+  }
+  assert.equal(retried.status, 'behavioral');
+  assert.equal(retried.verdict, 'pass');
+  assert.equal(retried.id, 'retry-01');
+  assert.deepEqual(readJson(path.join(cell, 'attempt.json')), failed, 'original attempt record stays untouched');
+});
+
+test('Antigravity CLI dry run accepts explicit model and effort and names missing required options by name', () => {
+  const runDir = path.join(scratch, 'runs', 'cli-agy-dry');
+  const base = [
+    'run',
+    '--suite',
+    'clarify-artifact',
+    '--engine',
+    'antigravity',
+    '--source-dir',
+    source,
+    '--run-dir',
+    runDir,
+    '--dry-run',
+  ];
+
+  const missingBoth = cli(base);
+  assert.equal(missingBoth.status, 2);
+  assert.match(missingBoth.stderr, /--model and --effort are required for antigravity/);
+
+  const missingEffort = cli([...base, '--model', 'gemini-4-neon']);
+  assert.equal(missingEffort.status, 2);
+  assert.match(missingEffort.stderr, /--effort is required for antigravity/);
+
+  const missingModel = cli([...base, '--effort', 'medium']);
+  assert.equal(missingModel.status, 2);
+  assert.match(missingModel.stderr, /--model is required for antigravity/);
+
+  // Existing diagnostics for invalid supplied values remain preserved.
+  const aliasModel = cli([...base, '--model', 'neon', '--effort', 'medium']);
+  assert.equal(aliasModel.status, 1);
+  assert.match(aliasModel.stderr, /model 'neon' is not a full model identifier for antigravity/);
+
+  const badVerbosity = cli([...base, '--model', 'gemini-4-neon', '--effort', 'medium', '--verbosity', 'low']);
+  assert.equal(badVerbosity.status, 1);
+  assert.match(badVerbosity.stderr, /verbosity 'low' is not supported for antigravity/);
+
+  // Working opt-in dry run with explicit full model identifier and supported effort.
+  const ok = cli([...base, '--model', 'gemini-4-neon', '--effort', 'medium', '--case', 'settled-return']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(fs.existsSync(runDir), false, 'dry run writes nothing');
+  const described = JSON.parse(ok.stdout.slice(0, ok.stdout.lastIndexOf('}') + 1));
+  assert.equal(described.engine, 'antigravity');
+  assert.equal(described.model, 'gemini-4-neon');
+  assert.equal(described.effort, 'medium');
+  assert.equal(described.verbosity.requested, 'engine-default');
+  assert.match(ok.stdout, /dry run: 3 attempts planned, nothing launched, nothing written/);
+});

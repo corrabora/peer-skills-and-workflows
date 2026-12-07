@@ -573,7 +573,7 @@ test('the verdict separates a failed premise from a failed criterion, and a list
     pass.checks.find((check) => check.id === 'skillReads.clarify-artifact').detail,
     'clarify-artifact: searched, listed',
   );
-  assert.equal(pass.classifier.version, 9, 'every inspection names the classifier that produced it');
+  assert.equal(pass.classifier.version, 11, 'every inspection names the classifier that produced it');
   assert.deepEqual(pass.classifier.signatures, SIGNATURES);
   assert.deepEqual(pass.finalReply, { chars: 13, questionMarks: 1 });
 

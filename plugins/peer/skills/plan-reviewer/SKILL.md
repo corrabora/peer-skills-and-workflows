@@ -1,6 +1,6 @@
 ---
 name: plan-reviewer
-description: Review one assigned quality set of a plan candidate as a direct Orca reviewer seat, under the target repository's review binding, and report findings without fixing them. Use when dispatched as reviewer R1-R4 by a plan coordinator, in Claude or Codex.
+description: Review one assigned quality set of a plan candidate as a direct Orca reviewer seat, under the target repository's review binding, and report findings without fixing them. Use when dispatched as reviewer R1-R4 by a plan coordinator.
 ---
 
 # Plan reviewer

@@ -13,13 +13,16 @@ import { workflowSourceIdentity } from '../lib/bind.mjs';
 const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 
-test('both marketplaces select a complete plugin payload without repository metadata', () => {
+test('marketplaces select the generated plugin payload (Git-backed for Codex, archive-pinned for Claude and Antigravity) without repository metadata', () => {
   const codex = read('.agents/plugins/marketplace.json').plugins[0];
   const claude = read('.claude-plugin/marketplace.json').plugins[0];
+  const antigravity = read('.antigravity-plugin/marketplace.json').plugins[0];
   const payload = path.resolve(root, codex.source.path);
   assert.notEqual(payload, root, 'marketplace source must exclude the authoring checkout and its Git metadata');
   assert.equal(codex.source.source, 'local');
-  assert.equal(path.resolve(root, claude.source), payload);
+  assert.equal(claude.source.source, 'archive');
+  assert.equal(claude.source.url, antigravity.source.url);
+  assert.equal(claude.source.sha256, antigravity.source.sha256);
   assert.ok(payload.startsWith(root + path.sep));
   for (const relative of ['.git', '.codex', '.claude', 'tests', 'tools/test']) {
     assert.equal(fs.existsSync(path.join(payload, relative)), false, relative + ' must not enter the installed bundle');
@@ -28,6 +31,7 @@ test('both marketplaces select a complete plugin payload without repository meta
     'LICENSE',
     'package.json',
     'defaults.yaml',
+    '.antigravity-plugin/plugin.json',
     '.codex-plugin/plugin.json',
     '.claude-plugin/plugin.json',
     'hooks/codex.json',

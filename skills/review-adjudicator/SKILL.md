@@ -1,6 +1,6 @@
 ---
 name: review-adjudicator
-description: Independently assess every finding of a plan review wave, then reconcile with an equal peer adjudicator in at most three rounds per finding, recommending without operator authority or edits to the candidate. Use when dispatched as an adjudicator by a plan coordinator, in Claude or Codex.
+description: Independently assess every finding of a plan review wave, then reconcile with an equal peer adjudicator in at most three rounds per finding, recommending without operator authority or edits to the candidate. Use when dispatched as an adjudicator by a plan coordinator.
 ---
 
 # Review adjudicator

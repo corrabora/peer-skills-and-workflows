@@ -429,7 +429,7 @@ test('inspectAttempt records the claims and fails only an absent claimed path; a
   const noReply = inspect(null);
   assert.equal(check(noReply), undefined);
   assert.equal(noReply.claimedArtifacts, null);
-  assert.equal(noReply.classifier.version, 9);
+  assert.equal(noReply.classifier.version, 11);
   assert.match(noReply.classifier.claimRule, /claimed artifact/);
 });
 

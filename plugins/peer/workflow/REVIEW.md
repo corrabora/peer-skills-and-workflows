@@ -28,8 +28,9 @@ candidate complies, using the quality profiles' shared scenario and measure
 guidance; a fact they cannot establish stays indeterminate rather than assumed.
 
 Seats R1–R4 use the worker profiles the resolved configuration assigns them
-([ORCA.md](ORCA.md#configuration)); the shared defaults give two Claude seats
-and two Codex seats.
+([ORCA.md](ORCA.md#configuration)); the bundled defaults give two Claude seats
+and two Codex seats, and local or operator configuration may assign any
+supported engine profile (such as `antigravity`).
 
 | Round | R1 | R2 | R3 | R4 |
 | --- | --- | --- | --- | --- |

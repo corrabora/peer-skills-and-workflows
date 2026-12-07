@@ -97,8 +97,8 @@ const LOCAL_PROBES = [
 // broad and bounded: it finds newly added guidance by name, and the skill
 // decides what each file governs.
 const CANDIDATES = [
-  ['instructions', /^(?:.*\/)?(?:AGENTS|CLAUDE)\.md$/i],
-  ['instructions', /^\.(?:claude|codex|agents)\/.+/],
+  ['instructions', /^(?:.*\/)?(?:AGENTS|CLAUDE|GEMINI)\.md$/i],
+  ['instructions', /^(?:\.(?:claude|codex|agents|gemini|agent)|_agents|_agent)\/.+/],
   [
     'guidance',
     /^(?:README|CONTRIBUTING|CONTRIBUTORS|DEVELOPMENT|DEVELOPING|MAINTAINERS|SECURITY|SUPPORT)(?:\.[^/]+)?$/i,

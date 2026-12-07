@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { runCheck } from '../../devops/scripts/check.mjs';
 import { registry, runCheckSuite } from '../../devops/scripts/lint.mjs';
+import { archiveReleaseUrl, SEMVER, SHA256_HEX } from '../lib/plugin-archive-format.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (relative) => {
@@ -14,19 +15,29 @@ const read = (relative) => {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 };
 
-test('root catalogs select one generated payload with separate native manifests and hook declarations', () => {
+test('root catalogs and payload follow the hybrid release-archive and Git-backed contract', () => {
   const payload = 'plugins/peer';
   const codex = read(`${payload}/.codex-plugin/plugin.json`);
   const claude = read(`${payload}/.claude-plugin/plugin.json`);
+  const antigravity = read(`${payload}/.antigravity-plugin/plugin.json`);
   const codexCatalog = read('.agents/plugins/marketplace.json');
   const claudeCatalog = read('.claude-plugin/marketplace.json');
-  for (const value of [codex, claude, codexCatalog, claudeCatalog]) assert.equal(value.name, 'peer');
-  for (const catalog of [codexCatalog, claudeCatalog]) {
+  const antigravityCatalog = read('.antigravity-plugin/marketplace.json');
+  for (const value of [codex, claude, antigravity, codexCatalog, claudeCatalog, antigravityCatalog]) {
+    assert.equal(value.name, 'peer');
+  }
+  for (const catalog of [codexCatalog, claudeCatalog, antigravityCatalog]) {
     assert.equal(catalog.plugins.length, 1);
     assert.equal(catalog.plugins[0].name, 'peer');
   }
   assert.deepEqual(codexCatalog.plugins[0].source, { source: 'local', path: `./${payload}` });
-  assert.equal(claudeCatalog.plugins[0].source, `./${payload}`);
+  assert.equal(claudeCatalog.plugins[0].source.source, 'archive');
+  assert.match(antigravity.version, SEMVER);
+  assert.equal(claude.version, antigravity.version);
+  assert.equal(codex.version, undefined, 'Codex release identity comes from Git');
+  assert.equal(claudeCatalog.plugins[0].source.url, antigravityCatalog.plugins[0].source.url);
+  assert.equal(claudeCatalog.plugins[0].source.sha256, antigravityCatalog.plugins[0].source.sha256);
+  assert.match(claudeCatalog.plugins[0].source.sha256, SHA256_HEX);
   assert.equal(codex.skills, './skills/');
   for (const base of ['', payload]) {
     assert.equal(fs.existsSync(path.join(root, base, 'plugin.json')), false);
@@ -37,7 +48,6 @@ test('root catalogs select one generated payload with separate native manifests 
     ['claude', claude, 'CLAUDE_PLUGIN_ROOT'],
   ]) {
     assert.equal(manifest.hooks, `./hooks/${engine}.json`);
-    assert.equal(manifest.version, undefined, 'release identity comes from Git');
     const hooks = read(path.posix.join(payload, manifest.hooks)).hooks;
     assert.deepEqual(Object.keys(hooks).sort(), ['SessionStart', 'Stop', 'UserPromptSubmit']);
     for (const groups of Object.values(hooks)) {
@@ -88,6 +98,24 @@ test('the offline gate validates the native package and rejects drift', async (t
     catalogSource: edit('.claude-plugin/marketplace.json', (v) => {
       v.plugins[0].source = './';
     }),
+    archiveUrlMismatch: edit('.antigravity-plugin/marketplace.json', (v) => {
+      v.plugins[0].source.url = archiveReleaseUrl('9.9.9');
+    }),
+    archiveShaMismatch: edit('.antigravity-plugin/marketplace.json', (v) => {
+      v.plugins[0].source.sha256 = 'f'.repeat(64);
+    }),
+    archiveHttpUrl: edit('.claude-plugin/marketplace.json', (v) => {
+      v.plugins[0].source.url = v.plugins[0].source.url.replace(/^https:/, 'http:');
+    }),
+    antigravityMissingVersion: edit('plugins/peer/.antigravity-plugin/plugin.json', (v) => {
+      delete v.version;
+    }),
+    antigravityVersionMismatch: edit('plugins/peer/.antigravity-plugin/plugin.json', (v) => {
+      v.version = '9.9.9';
+    }),
+    claudeMissingVersion: edit('plugins/peer/.claude-plugin/plugin.json', (v) => {
+      delete v.version;
+    }),
     catalogField: edit('.agents/plugins/marketplace.json', (v) => {
       delete v.plugins[0].policy;
     }),
@@ -120,7 +148,7 @@ test('the offline gate validates the native package and rejects drift', async (t
     await t.test(name, async () => {
       const copy = fs.mkdtempSync(path.join(os.tmpdir(), `peer-package-${name}-`));
       try {
-        for (const part of ['.claude-plugin', '.agents', 'plugins']) {
+        for (const part of ['.antigravity-plugin', '.claude-plugin', '.agents', 'plugins']) {
           fs.cpSync(path.join(root, part), path.join(copy, part), {
             recursive: true,
             filter: (source) => path.basename(source) !== 'node_modules',

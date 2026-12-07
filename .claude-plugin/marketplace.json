@@ -1,7 +1,16 @@
 {
   "name": "peer",
-  "owner": { "name": "Peer skills and workflows" },
+  "owner": {
+    "name": "Peer skills and workflows"
+  },
   "plugins": [
-    { "name": "peer", "source": "./plugins/peer" }
+    {
+      "name": "peer",
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/corrabora/peer-skills-and-workflows/releases/download/v0.1.0/peer-v0.1.0.zip",
+        "sha256": "5455ae2fa7af892b849a90745e3d50b121e16720f59ca64dda13a62139970cb9"
+      }
+    }
   ]
 }

@@ -1,0 +1,70 @@
+name: Release plugin archive
+
+# Publishes the deterministic peer-v<version>.zip archive and SHA256SUMS as
+# GitHub Release assets whenever main advances to a catalog release version
+# that has not been published yet. Ordinary non-release merges on main exit
+# cleanly without modifying releases.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plugin-archive
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check whether catalog release version is already published
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node tools/check-release-state.mjs \
+            --sha "${GITHUB_SHA}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --github-output "${GITHUB_OUTPUT}"
+      - name: Install authoring toolchain
+        if: steps.check.outputs.published == 'false'
+        run: npm ci --ignore-scripts
+      - name: Run repository verification
+        if: steps.check.outputs.published == 'false'
+        run: node tools/verify.mjs
+      - name: Verify release archive digest parity
+        if: steps.check.outputs.published == 'false'
+        run: node tools/package-plugin.mjs --check-release --tag "${{ steps.check.outputs.tag }}"
+      - name: Build deterministic release archive
+        if: steps.check.outputs.published == 'false'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/release"
+          node tools/package-plugin.mjs \
+            --out "${RUNNER_TEMP}/release/${{ steps.check.outputs.asset }}" \
+            --sums "${RUNNER_TEMP}/release/SHA256SUMS"
+      - name: Publish GitHub Release
+        if: steps.check.outputs.published == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.check.outputs.tag }}" \
+            "${RUNNER_TEMP}/release/${{ steps.check.outputs.asset }}" \
+            "${RUNNER_TEMP}/release/SHA256SUMS" \
+            --target "${GITHUB_SHA}" \
+            --title "${{ steps.check.outputs.tag }}" \
+            --generate-notes

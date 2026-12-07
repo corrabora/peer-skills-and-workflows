@@ -17,7 +17,10 @@ import {
   validateSettings,
   verbosityFor,
 } from '../lib/engines.mjs';
-import { temporaryDirectory } from '../test-support/fixtures.mjs';
+import { inspectAttempt, skillSignatures } from '../lib/inspect.mjs';
+import { fileExtent } from '../lib/read-provenance.mjs';
+import { parseJsonLines } from '../lib/trace-lines.mjs';
+import { makeSource, temporaryDirectory } from '../test-support/fixtures.mjs';
 
 test('model and effort are routed to the right engine and refused when unsupported', () => {
   assert.deepEqual(validateSettings('claude', 'claude-opus-5-5', 'high'), {
@@ -742,4 +745,742 @@ test('the Claude init event attests the output style when it reports one; withou
     },
     'Codex events carry no setting; the launch record is the only evidence',
   );
+});
+
+test('Antigravity settings, launch profile and session-instruction handling follow agy flags', () => {
+  assert.deepEqual(validateSettings('antigravity', 'gemini-4-neon', 'high'), {
+    engine: 'antigravity',
+    model: 'gemini-4-neon',
+    effort: 'high',
+    verbosity: null,
+  });
+  assert.deepEqual(validateSettings('antigravity', 'gemini-3.8-flash-low', 'low'), {
+    engine: 'antigravity',
+    model: 'gemini-3.8-flash-low',
+    effort: 'low',
+    verbosity: null,
+  });
+  assert.throws(
+    () => validateSettings('antigravity', 'neon', 'high'),
+    /model 'neon' is not a full model identifier for antigravity; give the exact model \(for example 'gemini-4-neon'\)/,
+  );
+  assert.throws(
+    () => validateSettings('antigravity', 'gemini-4-neon', 'minimal'),
+    /effort 'minimal' is not supported for antigravity; supported: low, medium, high, xhigh, max/,
+  );
+  assert.throws(
+    () => validateSettings('antigravity', 'gemini-4-neon', 'high', 'low'),
+    /verbosity 'low' is not supported for antigravity/,
+  );
+  assert.deepEqual(verbosityFor('antigravity'), {
+    requested: 'engine-default',
+    applied: false,
+    argv: [],
+    mechanism: 'unsupported',
+    source: ENGINES.antigravity.verbositiesSource,
+  });
+
+  const root = sourceTree('antigravity', `${CANONICAL}\n`);
+  try {
+    const launch = launchFor('antigravity', {
+      model: 'gemini-4-neon',
+      effort: 'high',
+      workspace: '/run/attempt/workspace',
+      sourceRoot: root,
+      attemptDir: '/run/attempt',
+      prompt: 'Check the draft.',
+    });
+    assert.equal(launch.argv[0], 'agy');
+    assert.equal(launch.cwd, '/run/attempt/workspace');
+    assert.equal(launch.promptOnStdin, false);
+    assert.equal(launch.argv[launch.argv.indexOf('--model') + 1], 'gemini-4-neon');
+    assert.equal(launch.argv[launch.argv.indexOf('--effort') + 1], 'high');
+    assert.equal(launch.argv[launch.argv.indexOf('--output-format') + 1], 'stream-json');
+    assert.equal(launch.argv[launch.argv.indexOf('--mode') + 1], 'accept-edits');
+    assert.ok(launch.argv.includes('--sandbox'));
+    assert.equal(launch.argv[launch.argv.indexOf('--add-dir') + 1], root);
+    assert.equal(launch.argv.at(-1), '--print=Check the draft.');
+    const settingsJson = JSON.parse(launch.argv[launch.argv.indexOf('--settings') + 1]);
+    assert.ok(settingsJson.permissions.allow.includes('command(cat)'));
+    assert.ok(settingsJson.permissions.deny.includes('command(agy)'));
+    assert.ok(settingsJson.permissions.deny.includes('mcp(*)'));
+    assert.equal(launch.sessionInstruction.applied, false);
+    assert.equal(launch.sessionInstruction.reason, 'antigravity receives no session instruction');
+    assert.equal(launch.argv.includes('-c'), false);
+
+    // Executable seam replaces only argv[0].
+    const custom = launchFor(
+      'antigravity',
+      {
+        model: 'gemini-4-neon',
+        effort: 'high',
+        workspace: '/w',
+        sourceRoot: root,
+        attemptDir: '/a',
+      },
+      { antigravity: ['/usr/bin/node', '/fake.mjs'] },
+    );
+    assert.deepEqual(custom.argv.slice(0, 4), ['/usr/bin/node', '/fake.mjs', '--model', 'gemini-4-neon']);
+    assert.equal(
+      custom.argv.some((arg) => arg.startsWith('--print=')),
+      false,
+      'omitted prompt adds no --print argument',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity stream-json traces normalize tools, summaries, denials, errors and model attestation', () => {
+  const agy = engineFor('antigravity');
+  const trace = [
+    JSON.stringify({
+      event: 'init',
+      conversation_id: 'conv-1',
+      init: { model: 'gemini-3.8-flash', cwd: '/w', permission_mode: 'request-review' },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 1,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: {
+          name: 'read_file',
+          parameters: { Path: '/w/.agents/skills/clarify-artifact/SKILL.md', StartLine: 1 },
+        },
+      },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 1,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: {
+          name: 'read_file',
+          parameters: { Path: '/w/.agents/skills/clarify-artifact/SKILL.md', StartLine: 1 },
+          output: '45 lines, 2740 bytes',
+        },
+      },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 2,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: {
+          name: 'read_file',
+          parameters: { Path: '/w/docs/writing-guidance.md', StartLine: 20, EndLine: 40 },
+          output: '21 lines, 900 bytes',
+        },
+      },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 3,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'run_command',
+        tool_info: {
+          name: 'run_command',
+          parameters: { CommandLine: 'cat README.md' },
+          output: 'Command exited with code 0.\n\nCommand output:\n# Repo\n',
+        },
+      },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 4,
+        state: 'DONE',
+        step_type: 'tool',
+        tool_name: 'write_file',
+        tool_info: { name: 'write_file', parameters: { Path: '/w/out.md' } },
+      },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: { step_index: 5, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Which ' },
+    }),
+    JSON.stringify({
+      event: 'step_update',
+      step_update: { step_index: 5, state: 'DONE', step_type: 'agent_response', text_delta: 'reader?' },
+    }),
+    'not json',
+    JSON.stringify({
+      event: 'result',
+      result: { conversation_id: 'conv-1', status: 'SUCCESS', response: 'Which reader?', num_turns: 1 },
+    }),
+  ].join('\n');
+
+  const events = agy.events(trace);
+  assert.deepEqual(agy.effectiveSettings(events), {
+    model: 'gemini-3.8-flash',
+    modelAttestedBy: 'init event',
+    effort: null,
+    effortAttestedBy: null,
+    verbosity: null,
+    verbosityAttestedBy: null,
+  });
+  assert.equal(agy.finalReply('/nowhere', events), 'Which reader?');
+  const reads = events.filter((event) => event.kind === 'tool' && event.tool === 'Read');
+  assert.equal(reads.length, 2, 'ACTIVE and DONE updates for step 1 collapse into one tool event');
+  assert.equal(reads[0].output, '45 lines, 2740 bytes', 'raw summary is preserved on the normalized Read event');
+  assert.deepEqual(reads[0].readMeta, {
+    kind: 'metadata-summary',
+    provider: 'antigravity',
+    state: 'DONE',
+    completed: true,
+    failed: false,
+    summary: { lines: 45, bytes: 2740 },
+    startLine: 1,
+    endLine: null,
+    byteOffset: null,
+  });
+  assert.equal(reads[1].output, '21 lines, 900 bytes');
+  assert.deepEqual(reads[1].readMeta, {
+    kind: 'metadata-summary',
+    provider: 'antigravity',
+    state: 'DONE',
+    completed: true,
+    failed: false,
+    summary: { lines: 21, bytes: 900 },
+    startLine: 20,
+    endLine: 40,
+    byteOffset: null,
+  });
+
+  // An unfinished ACTIVE read_file never reports completed=true or a summary.
+  const unfinished = agy.events(
+    `${JSON.stringify({
+      event: 'step_update',
+      step_update: {
+        step_index: 9,
+        state: 'ACTIVE',
+        step_type: 'tool',
+        tool_name: 'read_file',
+        tool_info: { name: 'read_file', parameters: { Path: '/w/.agents/skills/clarify-artifact/SKILL.md' } },
+      },
+    })}\n`,
+  );
+  assert.deepEqual(unfinished[0].readMeta, {
+    kind: 'metadata-summary',
+    provider: 'antigravity',
+    state: 'ACTIVE',
+    completed: false,
+    failed: false,
+    summary: null,
+    startLine: null,
+    endLine: null,
+    byteOffset: null,
+  });
+  const command = events.find((event) => event.kind === 'command');
+  assert.equal(command.text, 'cat README.md');
+  assert.equal(command.exitCode, 0);
+  assert.match(command.output, /# Repo/);
+  assert.equal(events.find((event) => event.kind === 'message')?.text, 'Which reader?');
+
+  // A DONE run_command envelope without an explicit exit line reports exitCode: null
+  // (e.g., backgrounded or canceled commands), while explicit codes and ERROR remain intact.
+  const commandExitCases = agy.events(
+    [
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 10,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'node tools/bind.mjs inspect' } },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 11,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: {
+            name: 'run_command',
+            parameters: { CommandLine: 'echo partial' },
+            output: 'Command started in background as task-1.\n',
+          },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 12,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: {
+            name: 'run_command',
+            parameters: { CommandLine: 'false' },
+            output: 'Command exited with code 2.\n',
+          },
+        },
+      }),
+    ].join('\n'),
+  );
+  const normalizedCommands = commandExitCases.filter((event) => event.kind === 'command');
+  assert.deepEqual(normalizedCommands, [
+    { kind: 'command', text: 'node tools/bind.mjs inspect', exitCode: null, output: null },
+    {
+      kind: 'command',
+      text: 'echo partial',
+      exitCode: null,
+      output: 'Command started in background as task-1.\n',
+    },
+    { kind: 'command', text: 'false', exitCode: 2, output: 'Command exited with code 2.\n' },
+  ]);
+
+  // Permission denial producing an empty SUCCESS response yields no final reply.
+  const denied = agy.events(
+    [
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 2,
+          state: 'ERROR',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: {
+            name: 'run_command',
+            parameters: { CommandLine: 'cat x' },
+            error: { type: 'TOOL_ERROR', message: 'permission check failed for command "cat x"' },
+          },
+        },
+      }),
+      JSON.stringify({
+        event: 'result',
+        result: { status: 'SUCCESS', response: '', denied_actions: [{ action: 'command', display_name: 'Bash' }] },
+      }),
+    ].join('\n'),
+  );
+  assert.equal(agy.finalReply('/nowhere', denied), null);
+  assert.ok(denied.some((event) => event.kind === 'denial'));
+
+  // Explicit ERROR result emits an error event and no final reply.
+  const errored = agy.events(
+    `${JSON.stringify({ event: 'result', result: { status: 'ERROR', response: '', error: 'rate limit' } })}\n`,
+  );
+  assert.equal(agy.finalReply('/nowhere', errored), null);
+  assert.equal(errored.find((event) => event.kind === 'error')?.message, 'rate limit');
+});
+
+test('Antigravity run_command exit codes parse only from a standalone wrapper preamble line before Command output', () => {
+  const agy = engineFor('antigravity');
+  const bgOutput = 'Command started in background as task-1.\n\nCommand output:\nCommand exited with code 0.\n';
+  const bodyOnlyOutput = 'Command output:\nCommand exited with code 0.\n';
+  const nonzeroOutput =
+    'Created At: 2026-01-01T00:00:00Z\nCompleted At: 2026-01-01T00:00:01Z\nCommand exited with code 2.\n\nCommand output:\nCommand exited with code 0.\n';
+  const inlinePhraseOutput = 'Note: Command exited with code 0.\n\nCommand output:\nok\n';
+  const errorWithZeroBody = 'Command output:\nCommand exited with code 0.\n';
+
+  const events = agy.events(
+    [
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 1,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'bg-task' }, output: bgOutput },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 2,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'echo-status' }, output: bodyOnlyOutput },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 3,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'exit-two' }, output: nonzeroOutput },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 4,
+          state: 'DONE',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'inline-note' }, output: inlinePhraseOutput },
+        },
+      }),
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_index: 5,
+          state: 'ERROR',
+          step_type: 'tool',
+          tool_name: 'run_command',
+          tool_info: { name: 'run_command', parameters: { CommandLine: 'failed-cmd' }, output: errorWithZeroBody },
+        },
+      }),
+    ].join('\n'),
+  );
+  const commands = events.filter((event) => event.kind === 'command');
+  assert.deepEqual(commands, [
+    { kind: 'command', text: 'bg-task', exitCode: null, output: bgOutput },
+    { kind: 'command', text: 'echo-status', exitCode: null, output: bodyOnlyOutput },
+    { kind: 'command', text: 'exit-two', exitCode: 2, output: nonzeroOutput },
+    { kind: 'command', text: 'inline-note', exitCode: null, output: inlinePhraseOutput },
+    { kind: 'command', text: 'failed-cmd', exitCode: 1, output: errorWithZeroBody },
+  ]);
+});
+
+test('Antigravity terminal result validates denied_actions atomically and rejects malformed payloads without throwing', () => {
+  const agy = engineFor('antigravity');
+  const parseResult = (result) => agy.events(`${JSON.stringify({ event: 'result', result })}\n`);
+
+  // Absent and explicit null denied_actions mean no denials.
+  for (const [label, result] of [
+    ['absent', { status: 'SUCCESS', response: 'Done.' }],
+    ['explicit null', { status: 'SUCCESS', response: 'Done.', denied_actions: null }],
+  ]) {
+    const events = parseResult(result);
+    assert.deepEqual(
+      events.filter((event) => event.kind === 'denial'),
+      [],
+      `${label}: no denials`,
+    );
+    assert.deepEqual(
+      events.filter((event) => event.kind === 'error'),
+      [],
+      `${label}: no errors`,
+    );
+    assert.equal(agy.finalReply('/nowhere', events), 'Done.', `${label}: preserves reply`);
+  }
+
+  // Valid denied_actions array preserves display_name, action fallback, and unknown-tool null.
+  const validEvents = parseResult({
+    status: 'SUCCESS',
+    response: 'Done.',
+    denied_actions: [
+      { display_name: 'Bash', action: 'command' },
+      { display_name: null, action: 'read_file' },
+      {},
+      { display_name: null, action: null },
+    ],
+  });
+  assert.deepEqual(
+    validEvents.filter((event) => event.kind === 'denial'),
+    [
+      { kind: 'denial', tool: 'Bash' },
+      { kind: 'denial', tool: 'read_file' },
+      { kind: 'denial', tool: null },
+      { kind: 'denial', tool: null },
+    ],
+  );
+  assert.deepEqual(
+    validEvents.filter((event) => event.kind === 'error'),
+    [],
+  );
+  assert.equal(agy.finalReply('/nowhere', validEvents), 'Done.');
+
+  // Malformed denied_actions (non-array, mixed invalid entries, wrong-typed identifiers) reject the
+  // entire terminal result atomically: zero denials, field-specific error, and no final reply.
+  const malformedCases = [
+    [
+      'non-array object',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: { action: 'command' } },
+      /denied_actions must be an array/,
+    ],
+    [
+      'non-array string',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: 'Bash' },
+      /denied_actions must be an array/,
+    ],
+    [
+      'non-array number',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: 3 },
+      /denied_actions must be an array/,
+    ],
+    [
+      'mixed array with null entry',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: [{ display_name: 'Bash' }, null] },
+      /denied_actions\[1\] must be a non-null object/,
+    ],
+    [
+      'mixed array with nested array entry',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: [{ display_name: 'Bash' }, ['read_file']] },
+      /denied_actions\[1\] must be a non-null object/,
+    ],
+    [
+      'mixed array with wrong-typed display_name',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: [{ display_name: 'Bash' }, { display_name: 42 }] },
+      /denied_actions\[1\]\.display_name must be a string/,
+    ],
+    [
+      'wrong-typed action',
+      { status: 'SUCCESS', response: 'Done.', denied_actions: [{ display_name: 'Bash', action: 7 }] },
+      /denied_actions\[0\]\.action must be a string/,
+    ],
+  ];
+
+  for (const [label, result, expectedError] of malformedCases) {
+    const events = parseResult(result);
+    assert.deepEqual(
+      events.filter((event) => event.kind === 'denial'),
+      [],
+      `${label}: emits zero denials from the malformed result`,
+    );
+    const errors = events.filter((event) => event.kind === 'error');
+    assert.equal(errors.length, 1, `${label}: emits one error event`);
+    assert.match(errors[0].message, expectedError, `${label}: names the malformed field`);
+    const results = events.filter((event) => event.kind === 'result');
+    assert.deepEqual(results, [{ kind: 'result', text: null, isError: true, subtype: 'malformed-result' }]);
+    assert.equal(agy.finalReply('/nowhere', events), null, `${label}: produces no final reply`);
+  }
+});
+
+test('Antigravity terminal result handles large valid denial batches in order without call-stack overflow', () => {
+  const agy = engineFor('antigravity');
+  const count = 150000;
+  const deniedActions = Array.from({ length: count }, (_, index) => ({ display_name: `tool-${index}` }));
+  const trace = `${JSON.stringify({
+    event: 'result',
+    result: { status: 'SUCCESS', response: 'Completed.', denied_actions: deniedActions },
+  })}\n`;
+
+  const events = agy.events(trace);
+  const denials = events.filter((event) => event.kind === 'denial');
+  assert.equal(denials.length, count, 'retains every denial from a large valid batch');
+  assert.deepEqual(denials[0], { kind: 'denial', tool: 'tool-0' });
+  assert.deepEqual(denials[75000], { kind: 'denial', tool: 'tool-75000' });
+  assert.deepEqual(denials[count - 1], { kind: 'denial', tool: `tool-${count - 1}` });
+  assert.deepEqual(
+    events.filter((event) => event.kind === 'error'),
+    [],
+  );
+  assert.equal(agy.finalReply('/nowhere', events), 'Completed.');
+});
+
+test('Antigravity terminal result requires non-nullish status and error to be strings before emitting denials', () => {
+  const agy = engineFor('antigravity');
+  const parseResult = (result) => agy.events(`${JSON.stringify({ event: 'result', result })}\n`);
+  const validDenials = [{ display_name: 'Bash', action: 'command' }];
+
+  // Wrong-typed non-nullish status and error (including noncallable toString objects and falsy non-strings)
+  // reject atomically before emitting any denials.
+  const malformedCases = [
+    [
+      'status object with null toString',
+      { status: { toString: null }, response: 'Done.', denied_actions: validDenials },
+      /status must be a string/,
+    ],
+    ['numeric status', { status: 200, response: 'Done.', denied_actions: validDenials }, /status must be a string/],
+    ['boolean status', { status: true, response: 'Done.', denied_actions: validDenials }, /status must be a string/],
+    [
+      'error object with null toString',
+      { status: 'SUCCESS', error: { toString: null }, response: 'Done.', denied_actions: validDenials },
+      /error must be a string/,
+    ],
+    [
+      'falsy boolean error on SUCCESS',
+      { status: 'SUCCESS', error: false, response: 'Done.', denied_actions: validDenials },
+      /error must be a string/,
+    ],
+    [
+      'falsy zero error on SUCCESS',
+      { status: 'SUCCESS', error: 0, response: 'Done.', denied_actions: validDenials },
+      /error must be a string/,
+    ],
+    [
+      'array error',
+      { status: 'ERROR', error: ['boom'], response: '', denied_actions: validDenials },
+      /error must be a string/,
+    ],
+  ];
+
+  for (const [label, result, expectedError] of malformedCases) {
+    const events = parseResult(result);
+    assert.deepEqual(
+      events.filter((event) => event.kind === 'denial'),
+      [],
+      `${label}: emits zero denials`,
+    );
+    const errors = events.filter((event) => event.kind === 'error');
+    assert.equal(errors.length, 1, `${label}: emits one error event`);
+    assert.match(errors[0].message, expectedError, `${label}: names the malformed field`);
+    assert.deepEqual(
+      events.filter((event) => event.kind === 'result'),
+      [{ kind: 'result', text: null, isError: true, subtype: 'malformed-result' }],
+      `${label}: emits malformed-result terminal`,
+    );
+    assert.equal(agy.finalReply('/nowhere', events), null, `${label}: no final reply`);
+  }
+
+  // Nullish absence, provider string statuses, empty-string error and existing response guard remain preserved.
+  const nullErrorOk = parseResult({ status: 'SUCCESS', error: null, response: 'Ok.', denied_actions: validDenials });
+  assert.equal(agy.finalReply('/nowhere', nullErrorOk), 'Ok.');
+  assert.deepEqual(
+    nullErrorOk.filter((event) => event.kind === 'denial'),
+    [{ kind: 'denial', tool: 'Bash' }],
+  );
+
+  const emptyErrorOk = parseResult({ status: 'SUCCESS', error: '', response: 'Ok.' });
+  assert.equal(agy.finalReply('/nowhere', emptyErrorOk), 'Ok.');
+
+  const missingStatus = parseResult({ status: null, response: 'Ignored.' });
+  assert.equal(agy.finalReply('/nowhere', missingStatus), null);
+  assert.equal(missingStatus.find((event) => event.kind === 'error')?.message, 'status unknown');
+
+  const stringError = parseResult({ status: 'FAILED', error: 'quota exceeded', finished_reason: 'limit' });
+  assert.equal(agy.finalReply('/nowhere', stringError), null);
+  assert.equal(stringError.find((event) => event.kind === 'error')?.message, 'quota exceeded');
+  assert.equal(stringError.find((event) => event.kind === 'result')?.subtype, 'limit');
+
+  const nonStringResponse = parseResult({ status: 'SUCCESS', response: 123 });
+  assert.equal(agy.finalReply('/nowhere', nonStringResponse), null);
+  assert.deepEqual(
+    nonStringResponse.filter((event) => event.kind === 'error'),
+    [],
+  );
+});
+
+test('parseJsonLines and all three adapters retain JSON null and non-object trace lines without aborting inspection', () => {
+  assert.deepEqual(parseJsonLines('\n  \nnull\n[1,2]\n"text"\n42\ntrue\n{bad\n{"ok":true}\n'), [
+    { unparsed: 'null' },
+    { unparsed: '[1,2]' },
+    { unparsed: '"text"' },
+    { unparsed: '42' },
+    { unparsed: 'true' },
+    { unparsed: '{bad' },
+    { ok: true },
+  ]);
+
+  const root = temporaryDirectory('null-trace');
+  try {
+    const sourceRoot = makeSource(path.join(root, 'source'));
+    const workspace = path.join(root, 'workspace');
+    fs.mkdirSync(path.join(workspace, '.agents', 'skills'), { recursive: true });
+    fs.mkdirSync(path.join(workspace, '.claude', 'skills'), { recursive: true });
+    fs.symlinkSync(
+      path.join(sourceRoot, 'skills', 'clarify-artifact'),
+      path.join(workspace, '.agents', 'skills', 'clarify-artifact'),
+    );
+    fs.symlinkSync(
+      path.join(sourceRoot, 'skills', 'clarify-artifact'),
+      path.join(workspace, '.claude', 'skills', 'clarify-artifact'),
+    );
+    const skillFile = path.join(sourceRoot, 'skills', 'clarify-artifact', 'SKILL.md');
+    const skillText = fs.readFileSync(skillFile, 'utf8');
+    const extent = fileExtent(skillFile);
+    const signatures = skillSignatures(sourceRoot, ['clarify-artifact']);
+    const caseDef = {
+      id: 'null-line',
+      deterministic: {
+        exit: 0,
+        skillReads: { 'clarify-artifact': 'required' },
+        premise: ['skillReads.clarify-artifact'],
+        writes: { allowed: [] },
+      },
+    };
+
+    const traces = {
+      claude: [
+        'null',
+        '[]',
+        '',
+        JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' }),
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Read',
+                input: { file_path: path.join(workspace, '.claude', 'skills', 'clarify-artifact', 'SKILL.md') },
+              },
+            ],
+          },
+        }),
+        JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Which reader?' }),
+      ].join('\n'),
+      codex: [
+        'null',
+        '[]',
+        '',
+        JSON.stringify({ type: 'thread.started', thread_id: 't-1' }),
+        JSON.stringify({
+          type: 'item.completed',
+          item: {
+            id: 'i1',
+            type: 'command_execution',
+            command: 'cat .agents/skills/clarify-artifact/SKILL.md',
+            aggregated_output: skillText,
+            exit_code: 0,
+            status: 'completed',
+          },
+        }),
+        JSON.stringify({ type: 'item.completed', item: { id: 'i2', type: 'agent_message', text: 'Which reader?' } }),
+        JSON.stringify({ type: 'turn.completed', usage: {} }),
+      ].join('\n'),
+      antigravity: [
+        'null',
+        '[]',
+        '',
+        JSON.stringify({ event: 'init', conversation_id: 'c1', init: { model: 'gemini-3.8-flash' } }),
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: 'read_file',
+            tool_info: {
+              name: 'read_file',
+              parameters: { Path: path.join(workspace, '.agents', 'skills', 'clarify-artifact', 'SKILL.md') },
+              output: `${extent.lines} lines, ${extent.bytes} bytes`,
+            },
+          },
+        }),
+        JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Which reader?' } }),
+      ].join('\n'),
+    };
+
+    for (const [name, trace] of Object.entries(traces)) {
+      const adapter = engineFor(name);
+      const events = adapter.events(trace);
+      const reply = adapter.finalReply(root, events);
+      assert.equal(reply, 'Which reader?', `${name} normalizes valid events after a JSON null line`);
+      const inspection = inspectAttempt({
+        caseDef,
+        skills: ['clarify-artifact'],
+        events,
+        finalReply: reply,
+        workspace,
+        fixtureManifest: {},
+        exit: { status: 0, signal: null, timedOut: false, seconds: 1 },
+        effective: adapter.effectiveSettings(events),
+        signatures,
+        sourceRoot,
+      });
+      assert.equal(inspection.verdict, 'pass', `${name} reaches deterministic pass after a JSON null line`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

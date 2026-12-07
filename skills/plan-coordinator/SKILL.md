@@ -1,6 +1,6 @@
 ---
 name: plan-coordinator
-description: Coordinate a repository plan phase through fresh Orca workers (one responsible party, four direct quality reviewers, two peer adjudicators), report each review outcome and stop at the operator gate. Use when asked to run, resume or hand off supervised plan work in Claude or Codex.
+description: Coordinate a repository plan phase through fresh Orca workers (one responsible party, four direct quality reviewers, two peer adjudicators), report each review outcome and stop at the operator gate. Use when asked to run, resume or hand off supervised plan work.
 ---
 
 # Plan coordinator
@@ -21,7 +21,9 @@ instructions, planning guidance, quality selection and extensions, read from
 the candidate for review. The operator's local binding in your checkout maps
 them for dispatch and records the operator's own choices
 (`workflow/BINDING.md`). Load the installed `orchestration` skill and its
-version-matched guide before any Orca command.
+version-matched guide before any Orca command and before publishing resolved
+worker preparation, even when stopping before any Orca command or worker
+launch.
 
 ## Initialization
 
@@ -30,6 +32,11 @@ from memory, in this order. The instruction that starts or resumes a run is
 acted on only through the first two items before it is recorded:
 establishing safe local storage, binding, and creating the Run and run root
 are prerequisites of the ledger, not work done on the instruction.
+
+Before the first preparation operation subject to the Scratch rule, read the
+Scratch section of `workflow/RECORDS.md` from the installed workflow source
+resolved above. If the section is unavailable, report the missing reference
+and stop the dependent operation.
 
 - The local binding, before any record is written. Read
   `skills/bind-agent-workflow/SKILL.md` in the workflow source and follow it
@@ -88,7 +95,10 @@ are prerequisites of the ledger, not work done on the instruction.
   before relying on those results.
 - The run state: record the run root, scratch root and worker configuration
   in `state.md` with the workflow revision you loaded, the binding's last
-  source check and the current snapshot.
+  source check and the current snapshot. In resolved `state.md` and closing
+  replies, list every unchecked Run, guide or runtime readiness prerequisite
+  ahead of worker launch rather than reporting no blockers or naming launch as
+  the immediate next step while those checks remain unverified.
 
 ## Responsibilities
 
@@ -225,7 +235,8 @@ are prerequisites of the ledger, not work done on the instruction.
 Write a successor handoff only when the operator asks, using
 `workflow/templates/handoff.md` and loading `skills/write-for-agents/SKILL.md`
 under RECORDS' Writing procedure before drafting. End each turn with the stage,
-the link to the operator entry, pending decisions or blockers (the active finding
-and remaining queue while dispositions are open) and the next permitted action.
-Before drafting substantive explanations in that closing report, load
+the link to the operator entry, pending decisions or blockers (including any
+unchecked Run or runtime readiness prerequisites before launch, and the active
+finding and remaining queue while dispositions are open) and the next permitted
+action. Before drafting substantive explanations in that closing report, load
 `skills/write-for-humans/SKILL.md` under the same procedure.

@@ -41,12 +41,13 @@ export function planAttempt({
   verbosity = null,
   executables,
   sessionInstruction,
+  prompt,
 }) {
   const workspace = path.join(attemptDir, 'workspace');
   const tmp = path.join(attemptDir, 'tmp');
   const launch = launchFor(
     engine,
-    { model, effort, verbosity, workspace, sourceRoot, attemptDir, sessionInstruction },
+    { model, effort, verbosity, workspace, sourceRoot, attemptDir, sessionInstruction, prompt },
     executables,
   );
   return {
@@ -55,6 +56,7 @@ export function planAttempt({
     tmp,
     argv: launch.argv,
     cwd: launch.cwd,
+    promptOnStdin: launch.promptOnStdin,
     promptFile: path.join(attemptDir, 'prompt.md'),
     sessionInstruction: launch.sessionInstruction,
     verbosity: launch.verbosity,
@@ -98,6 +100,7 @@ export function runAttempt({
     verbosity,
     executables,
     sessionInstruction,
+    prompt: caseDef.prompt,
   });
   fs.mkdirSync(attemptDir, { recursive: true });
   fs.mkdirSync(plan.tmp);
@@ -117,7 +120,7 @@ export function runAttempt({
     retryOf,
     argv: plan.argv,
     cwd: plan.cwd,
-    promptOnStdin: true,
+    promptOnStdin: plan.promptOnStdin,
     environment: { TMPDIR: env.TMPDIR, TMP: env.TMP, TEMP: env.TEMP, gitVariablesRemoved: true },
     homeRedirected: false,
     sourceRoot,
@@ -134,7 +137,7 @@ export function runAttempt({
   const result = spawn(plan.argv[0], plan.argv.slice(1), {
     cwd: plan.cwd,
     env,
-    input: caseDef.prompt,
+    ...(plan.promptOnStdin ? { input: caseDef.prompt } : {}),
     timeout: timeoutSeconds * 1000,
     killSignal: 'SIGTERM',
     maxBuffer: 1024 * 1024 * 1024,
@@ -160,7 +163,8 @@ export function runAttempt({
 
   const events = engine.events(stdout.toString('utf8'));
   const finalReply = engine.finalReply(attemptDir, events);
-  if (finalReply !== null && engineName === 'claude') fs.writeFileSync(path.join(attemptDir, 'final.txt'), finalReply);
+  if (finalReply !== null && !engine.writesFinalReplyFile)
+    fs.writeFileSync(path.join(attemptDir, 'final.txt'), finalReply);
   const effective = engine.effectiveSettings(events);
   const inspection = inspectAttempt({
     caseDef,

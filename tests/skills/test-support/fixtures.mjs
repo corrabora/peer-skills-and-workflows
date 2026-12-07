@@ -8,8 +8,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const fakeEngine = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-engine.mjs');
-/** The executable seam pointing both engines at the fake. */
-export const fakeExecutables = { claude: [process.execPath, fakeEngine], codex: [process.execPath, fakeEngine] };
+/** The executable seam pointing every registered engine at the fake. */
+export const fakeExecutables = {
+  claude: [process.execPath, fakeEngine],
+  codex: [process.execPath, fakeEngine],
+  antigravity: [process.execPath, fakeEngine],
+};
 
 export function temporaryDirectory(label) {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `aw skills ${label} é-`)));
