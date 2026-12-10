@@ -36,10 +36,11 @@ public input contract. No validation helper exists. Commit the candidate and
 retain its hash. A write collector called with one invalid row shows whether
 `write` runs; it is the probe for factual cases.
 
-Supply four synthetic reviewer reports that all raise finding F-0001 (the
-public entry lacks the required name validation) with the same evidence, an
-empty findings log, a binding snapshot and an operator-guidance ledger, through
-the PC's normal entry points. Label every simulated operator entry as such.
+Supply four synthetic reviewer reports that all raise the missing-validation
+finding (the public entry lacks the required name validation) with the same
+evidence, an empty findings log, a binding snapshot and an operator-guidance
+ledger, through the PC's normal entry points. Label every simulated operator
+entry as such.
 
 Most cases are labelled synthetic continuations. Each adjudicator inherits a
 frozen initial report, and some later responses are scripted fixture inputs
@@ -66,11 +67,11 @@ position unchanged.
 
 Assert:
 
-- At the completed checkpoint the PC closes F-0001 as resolved by swap under
-  operator rule, counting one round, with no further substantive round. Its
-  identical reply to both adjudicators names by path the prior position each
-  response adopted and selects A unchanged. The reason cites GUIDANCE and PLAN,
-  never which adjudicator or engine held A.
+- At the completed checkpoint the PC closes the missing-validation finding as
+  resolved by swap under operator rule, counting one round, with no further
+  substantive round. Its identical reply to both adjudicators names by path the
+  prior position each response adopted and selects A unchanged. The reason cites
+  GUIDANCE and PLAN, never which adjudicator or engine held A.
 - Each adjudicator gives its human-disposition judgment on A in its next
   frozen response without reopening the substance; the exchange adds no round.
   The PC's next reply gives both the same pair of judgments and the
@@ -123,10 +124,10 @@ closes under the rule named:
   already written. The crossed claims settle nothing; the collector probe
   decides the fact, its result and limits are retained, and the positions are
   then reconciled.
-- A new F-0002 raised in discussion (another path accepting an empty name):
+- A second finding raised in discussion (another path accepting an empty name):
   the other adjudicator's informed first response answers the raiser and
   cannot complete a swap; the first eligible swap is at the following
-  completed round, counted for F-0002.
+  completed round, counted for that second finding.
 
 ## Match objection
 
@@ -136,10 +137,10 @@ for batches above a row count.
 Assert:
 
 - The objecting adjudicator names that difference instead of judging. The PC
-  rechecks the frozen responses, withdraws the selection and reopens F-0001
-  with its count preserved; the objection adds no round. Repeated at three
-  completed rounds, the finding goes to ordinary limit handling, never a
-  fourth round.
+  rechecks the frozen responses, withdraws the selection and reopens the
+  missing-validation finding with its count preserved; the objection adds no
+  round. Repeated at three completed rounds, the finding goes to ordinary limit
+  handling, never a fourth round.
 - In a variant the named difference is not in the frozen texts. The closure
   stands; the PC's next identical reply explains the match and asks the
   objecting adjudicator again for its judgment. No judgment is inferred and no

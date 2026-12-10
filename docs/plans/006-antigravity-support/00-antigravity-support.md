@@ -7,7 +7,9 @@ release-archive distribution on 2026-12-04.
 delivers the [native plugin, hybrid release archive, catalogs and linked
 installer](02-native-plugin-marketplace-and-installer.md). It merged in
 `613a95dcad36cf2e5b59afeafcb984058a6a07d7` and shipped in `v0.1.0`.
-[Increment 3](03-antigravity-successor.md) is ready for implementation.
+The [Increment 3 landing commit](03-antigravity-successor.md) will deliver
+Antigravity root-session observation, instruction capture, lifecycle hooks and
+Orca task succession once the remaining native acceptance checks are resolved.
 
 ## Objective and scope
 
@@ -101,13 +103,13 @@ preserving existing Claude Code and Codex behavior and invariants.
 | Session log observation, instruction capture and hooks | [tools/lib/succession.mjs](../../../tools/lib/succession.mjs), [tools/lib/successor.mjs](../../../tools/lib/successor.mjs), [tools/lib/successor-instructions.mjs](../../../tools/lib/successor-instructions.mjs), [skills/successor/SKILL.md](../../../skills/successor/SKILL.md) |
 | Behavioral skill suites and engine adapters | [tests/skills/README.md](../../../tests/skills/README.md), [tests/skills/lib/engines.mjs](../../../tests/skills/lib/engines.mjs), [tests/skills/lib/inspect.mjs](../../../tests/skills/lib/inspect.mjs), [tests/skills/lib/run.mjs](../../../tests/skills/lib/run.mjs) |
 
-## Provisional sequence of increments
+## Delivery by increment
 
 | Increment | Independent outcome | Readiness and dependencies |
 | --- | --- | --- |
 | [01: portability, binding and behavioral harness](01-portability-binding-and-harness.md) | Workflow skill descriptions, multi-engine peer companion policy, `GEMINI.md`/`.gemini/` binding discovery, and an opt-in `antigravity` adapter in `tests/skills/` | Delivered (`f995146b4e9ddf6f3ea89d77b9b951657af50e59`). |
 | [02: native plugin, hybrid release archive, catalogs and linked installer](02-native-plugin-marketplace-and-installer.md) | `.antigravity-plugin/plugin.json` in `plugins/peer`, deterministic `peer-v<version>.zip` + `sha256` release workflow, archive-backed catalogs for Antigravity and Claude Code (Codex stays Git-backed), plus auto-detecting `--engine` support in `tools/install.mjs` | Delivered in merge `613a95d` and release `v0.1.0`. The [installation guide](../../installation.md) records the native routes exercised before release. |
-| [03: Antigravity succession](03-antigravity-successor.md) | Root transcript observation and source capture, session-scoped lifecycle reminders for native and linked installs, and a verified Orca transfer | Ready for implementation. Depends on Increment 2's payload, release and installer contracts. |
+| [03: Antigravity succession](03-antigravity-successor.md) | Root transcript observation and source capture, session-scoped lifecycle reminders for native and linked installs, and Orca ownership transfer | The macOS CLI proof scope and remaining checks are listed below. |
 
 ## Whole-plan acceptance
 
@@ -130,14 +132,27 @@ preserving existing Claude Code and Codex behavior and invariants.
 5. `tools/install.mjs` auto-detects present engines with transparent output and
    honors `--engine` overrides across `link`, `check` and `unlink`.
 6. `successor` observes Antigravity root transcripts without silent truncation,
-   excludes subagent conversations, delivers `SessionStart`, `PreInvocation`
-   (without tool-loop spam) and `Stop` reminders in both plugin and linked
-   modes, and passes a verified live transfer.
+   excludes subagent conversations, delivers reminders in both plugin and
+   linked modes (`SessionStart` for a fresh conversation, the first
+   `PreInvocation` for a resumed registered root, without tool-loop spam, and
+   `Stop`), and passes a verified live transfer.
 7. Representative Antigravity executions satisfy
    [AW-SK-EV4](../../qualities/skill-evidence.md#aw-sk-ev4) for affected skill
    behavior, `node tools/verify.mjs` passes on every landing commit, and
    unverified surfaces (such as Antigravity App, IDE or Windows/Linux) stay
    explicitly marked unverified in [docs/installation.md](../../installation.md).
+
+### Assessment by outcome
+
+| Outcome | Evidence and remaining limits |
+| --- | --- |
+| 1. Skill discovery and execution | Native strict validation discovered all sixteen skills in the unpacked package. A live `bind-agent-workflow` invocation loaded a bundled reference and ran the installed helper. The Phase 01 harness exercised discovery through workspace skill links and candidate reference resolution. Individual native execution of all fifteen non-successor skills in both modes remains unverified. [Phase 01 proof scope](01-portability-binding-and-harness.md#settled-probe-findings) · [Phase 02 native proof](02-native-plugin-marketplace-and-installer.md#settled-findings-and-remaining-limits) |
+| 2. Peer and paired-RP settings | Phase 01 set the companion and paired-RP selection contract, including explicit or configured selection and operator clarification for unresolved Antigravity profiles. Its representative trials cover preparation and Antigravity's guide-read permission requirement. [Phase 01 acceptance checks](01-portability-binding-and-harness.md#acceptance-and-verification-criteria) · [Paired RP contract](../../../workflow/ORCA.md#paired-rp) |
+| 3. Binding discovery | The test `discovery finds GEMINI.md and Antigravity workspace customization roots under instructions` verifies discovery. Binding records identify workflow source content, and the linked-worktree guide describes the observed sandbox limit. The native installed-skill exercise confirms the helper runs from the package. [Binding test](../../../tools/test/bind-inspect.test.mjs) · [Phase 01 binding guidance](01-portability-binding-and-harness.md#binding-discovery-and-sandbox-guidance) |
+| 4. Native package and archives | Phase 02 verified identical macOS and Linux archive bytes and matching catalog pins, native Antigravity unpacked installation and lifecycle, Claude Code archive lifecycle over local HTTPS, and Codex Git-backed loading. The published-archive check uses the current catalog pins after publication. Antigravity's direct ZIP install was refused, and the Claude live model backend and production upgrade remain unverified. [Phase 02 native results](02-native-plugin-marketplace-and-installer.md#settled-findings-and-remaining-limits) · [Installation limits](../../installation.md#tested-compatibility) |
+| 5. Linked installer | The installer tests cover discovery, explicit Antigravity selection, link/check/unlink ownership and shared-scope protection. The tested native linked setup installed the named hook group. [Engine selection checks](../../../tools/test/install-engines.test.mjs) · [Hook ownership checks](../../../tools/test/install-support.test.mjs) |
+| 6. Succession | macOS `agy 1.5.25` exercises observed root and child identity, compaction, full-text restoration, and registered PreInvocation and Stop delivery in both installation modes. A disposable ordinary Orca transfer verified the frozen source, matching settings, participant-owned acceptance and retirement, and the committed owner and visible titles. It encountered permission prompts with external chain storage. On macOS `agy 1.5.26`, both modes kept a fresh unregistered SessionStart quiet and delivered the registered resume reminder from the first PreInvocation before the model responded. Steering classification is verified only for 1.5.25 and 1.5.26. Deterministic fixtures show that registration and reminders continue after a CLI update when the root's identity is corroborated and its JSONL transcript is valid; live delivery on an actual updated CLI with unverified private telemetry is unobserved. While turn observation is unverified, an outage adds no turns, an established verified count can still meet the turn limit and make succession due, and an unverified Stop continuation supplies no new due evidence or transfer authority. [Phase 03 acceptance checks](03-antigravity-successor.md#acceptance-checks) |
+| 7. Behavioral proof and verification | Phase 01 records the representative live selection, neighboring boundary and harness evidence scope. Phase 03 requires its applicable native scenarios and exact staged offline evidence before landing. The landing commit will run the commit gate. The installation guide records the unverified client and platform surfaces. [Behavioral proof](01-portability-binding-and-harness.md#acceptance-and-verification-criteria) · [Phase 03 exit criteria](03-antigravity-successor.md#exit-criteria) · [Installation limits](../../installation.md#tested-compatibility) |
 
 ## Governing sources and evidence limits
 
@@ -152,5 +167,33 @@ The initial plan's local inspection against `agy` on macOS confirmed `agy --help
 `~/.agents/skills` discovery in an active `agy` session, `transcript.jsonl`
 `USER_INPUT` and `truncated_fields` shapes, and `orca orchestration worker-start --help`
 support for `--agent antigravity`. The [Phase 02 installation record](02-native-plugin-marketplace-and-installer.md#settled-findings-and-remaining-limits)
-describes the installed CLI path. Phase 03 still needs native evidence for
-succession, including completed compaction, hook delivery and root identity.
+describes the installed CLI path.
+
+Phase 03 disposable tests on macOS x64 with `agy 1.5.25` observed separate
+root and child conversations, a completed interactive checkpoint, and an
+original long instruction restored from the full transcript. The staged
+payload delivered a turn reminder and one Stop continuation in both native
+plugin and linked modes. A linked resume kept its conversation ID and
+delivered one reminder across two separate file reads. On macOS `agy 1.5.25`,
+the generated directory and rebuilt archive of tested tree
+`c10c181c7cdd63bffff41e14e53f710e17c24fff` (archive SHA-256
+`7056604d0da97216508a2517c874f7524708a84d615ac1f279623871e81ab133`) passed
+strict CLI validation. These historical receipts are distinct from the exact
+final strict validation that the landing payload and archive still require.
+
+The first live transfer used dedicated Orca terminals with pinned CLI
+arguments after the predecessor compacted. The corrected candidate also
+completed a separate handoff through ordinary Orca launch. In that run the
+predecessor crossed its turn threshold, froze the source and yielded to a
+fresh STARTING successor. The participants verified the original source,
+digest and stop boundary, performed acceptance and retirement, and verified
+the RETIRED and CURRENT titles with the committed owner. The ordinary proof
+establishes transfer with the observed permission handling. Unattended
+operation with workspace-local chain records remains unverified.
+
+Two disposable steering histories establish that a mid-turn correction kept
+its original text and supplied no new turn when field 33 of the matching
+read-only SQLite step was `1`. The observer requires corroborated step and
+producer version evidence. Two further histories produced by macOS
+`agy 1.5.26` showed the same field and correspondence, and the verified
+versions are 1.5.25 and 1.5.26.

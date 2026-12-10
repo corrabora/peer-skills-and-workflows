@@ -77,9 +77,9 @@ enabled explicitly; discussing context limits does not enable it. Handoffs
 retain task-scoped original messages in chain records that persist after the
 task ends; treat those records as potentially sensitive.
 
-The plugin and the linked workflow set both provide its support hooks for both
-engines. Review new or changed Codex definitions in `/hooks` and verify live
-delivery; installation checks establish definitions, not trust or delivery. See
+The plugin and the linked workflow set provide succession hooks for Claude,
+Codex and Antigravity. Review new or changed Codex definitions in `/hooks` and
+verify live delivery for the active engine. See
 [installation](docs/installation.md) and the
 [mechanics reference](skills/successor/references/mechanics.md).
 
@@ -131,9 +131,9 @@ node tools/install.mjs check            # check references, links and hook defin
 node tools/install.mjs link --engine antigravity  # explicit engine override
 ```
 
-Use one mode per engine: a linked `workflow` set and the plugin together run
-each Claude/Codex successor event twice, and linked skills in `~/.agents/skills`
-also overlap with an installed Antigravity plugin.
+Use one mode per engine. A linked `workflow` set and the plugin can both run
+successor hooks. Linked skills in `~/.agents/skills` also overlap with an
+installed Antigravity plugin.
 [Installation](docs/installation.md) covers hybrid release-archive distribution,
 updates, removal, hook review, link sets, engine detection, state locations and
 the tested compatibility limits.

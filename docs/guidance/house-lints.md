@@ -1,11 +1,11 @@
 # House lints
 
-Five repository lints hold this repository's source placement and content
-references to the house rules defined in
-[shared-lints](https://github.com/corrabora/shared-lints/tree/main/docs/guidance).
-The rules are the shared ones; the scopes and mechanisms below are their
-adaptation to a JavaScript and Markdown repository. Commit messages are held to
-the same reference rules by the
+Six repository lints hold this repository's source placement and content
+references: five adapt the house rules defined in
+[shared-lints](https://github.com/corrabora/shared-lints/tree/main/docs/guidance)
+to a JavaScript and Markdown repository, and `no-finding-refs-lint` enforces the
+local rule against numbered finding references. Commit messages are held to
+the external-reference rules by the
 [conventional-commit validator](conventional-commits.md).
 
 Every lint is a registry entry in the [check suite](check-suites.md), so
@@ -192,6 +192,36 @@ Because this lint reads prose as well as code, its allowances are
 comment syntax; marker text in a sentence, a string or an example grants
 nothing.
 
+## no-finding-refs-lint
+
+Review findings are transient run records and confer no authority. Authored
+Markdown, plans, guidance, templates and code state the underlying issue,
+solution, rationale or a concise standalone description instead of a finding
+number; authority that must survive across plans or concerns repository design,
+decisions, intent or architecture belongs in a decision record through
+[record-decision](../../skills/record-decision/SKILL.md).
+
+The lint reports case-insensitive `F-` followed by digits as
+`finding-reference`, matched with `(?<![A-Za-z0-9])F-\d+(?![A-Za-z0-9])` under
+Unicode case folding: any character other than an ASCII letter or digit
+(compared case-insensitively), including underscores, separates a token on both
+sides. It matches comments, paths, URL destinations and HTML or Markdown
+anchors such as `#f-<nnnn>`. It also detects references wrapped across a plain
+line break or across adjacent lines sharing the same leading `//`, `#`, `*` or
+`>` after indentation (`#` and `*` count only before horizontal whitespace or
+end of line), reporting each wrapped reference where it starts and giving a
+complete same-line match precedence over an overlapping joined match.
+Non-numbered placeholders (`F-<NNNN>`, `#f-<nnnn>`) pass.
+
+The lint reads every in-scope tracked or unignored file outside its two fixed
+exclusions (`tools/vendor/**` and `plugins/peer/**`) as strict UTF-8; a file
+that cannot be decoded as strict UTF-8 yields `file-read-error`. Git-ignored
+run records under `.peer-skills-and-workflows/` remain usable for coordination
+and are never read. It uses no parser and does not require the authoring
+toolchain. Neither an inline marker, a whole-file marker, an allowlist row
+(`allowlist-not-permitted`) nor an additional exclusion glob
+(`exclusion-not-permitted`) can waive the rule.
+
 ## Markers
 
 A marker needs a reason; one without a reason exempts nothing. A bare
@@ -207,7 +237,8 @@ lint that supports one, and the file is still examined.
 | `<lint>:allow <reason>` | exempts the whole file, within its first forty lines |
 
 Whole-file markers are supported by module-root, holding-pen, plan-reference
-and transcript-reference lints; the external-reference lint uses line markers.
+and transcript-reference lints; the external-reference lint uses line markers,
+and `no-finding-refs-lint` supports no markers.
 A whole-file reason is echoed as a note on every run so a hollow one stays
 visible. Markers are not checked for staleness: they leave with the file they
 describe.
@@ -325,7 +356,9 @@ reason.
 }
 ```
 
-`exclude` applies to every lint. `maxConcerns` and `containerStems` belong to
+`exclude` applies to every lint, except that `no-finding-refs-lint` permits only
+`tools/vendor/**` and `plugins/peer/**` and rejects any other glob as
+`exclusion-not-permitted`. `maxConcerns` and `containerStems` belong to
 `holding-pen-lint`, `planWords` and `planRoots` to `no-plan-refs-lint`, and
 `transcripts` to `no-transcript-refs-lint`; another lint's key is
 `config-unknown-key`. Globs are repository-relative with forward slashes:
@@ -350,7 +383,8 @@ that lint's own rule are accepted:
 ```
 
 An exception never hides a read, parse or configuration failure. Its reason
-is echoed when used.
+is echoed when used. `no-finding-refs-lint` accepts no allowlist rows and
+reports any row as `allowlist-not-permitted`.
 
 An exclusion that matches no file, and an exception row that matches no
 finding, fail as `exclusion-stale` or `allowlist-stale`: each leaves in the

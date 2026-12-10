@@ -3,10 +3,31 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { establishLog, readSessionLog } from './succession.mjs';
+import {
+  antigravityFullTranscriptPath,
+  antigravitySourceMessages,
+  createAntigravityFullReader,
+} from './antigravity-instructions.mjs';
+import { ENGINES, establishLog, readSessionIdentity } from './succession.mjs';
 
 const FORMAT = 'agent-workflow instruction sources';
+const ANTIGRAVITY_SNAPSHOT_ATTEMPTS = 3;
 const sha = (v) => crypto.createHash('sha256').update(v).digest('hex');
+const isPartialSnapshotError = (error) =>
+  error?.code === 'PARTIAL_SNAPSHOT' ||
+  (typeof error?.message === 'string' && /is an unterminated final fragment/.test(error.message));
+
+function readSettledSnapshot(engine, readAttempt) {
+  const attempts = engine === 'antigravity' ? ANTIGRAVITY_SNAPSHOT_ATTEMPTS : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return readAttempt();
+    } catch (error) {
+      if (attempt < attempts && isPartialSnapshotError(error)) continue;
+      throw error;
+    }
+  }
+}
 const assert = (v, message) => {
   if (!v) throw new Error(`instruction sources: ${message}`);
 };
@@ -76,10 +97,10 @@ function claudeParent(v, records, session) {
   return v.parentUuid;
 }
 
-export function sourceMessages(caller, bytes, fromLine) {
+export function sourceMessages(caller, bytes, fromLine, options = {}) {
   const text = bytes.toString('utf8');
   assert(Buffer.from(text).equals(bytes), 'log is not lossless UTF-8');
-  const observed = readSessionLog(caller.engine, text, caller.log);
+  const observed = readSessionIdentity(caller.engine, text, caller.log);
   const identity = establishLog(caller.engine, caller.log, observed, caller.session);
   assert(
     identity.ok && observed.startObserved,
@@ -88,6 +109,22 @@ export function sourceMessages(caller, bytes, fromLine) {
   const lines = text.split(/\r?\n/);
   const throughLine = lines.length - (lines.at(-1) === '' ? 1 : 0);
   assert(integer(fromLine) && fromLine <= throughLine, 'from-line must name an existing source line');
+  if (caller.engine === 'antigravity') {
+    const observed = antigravitySourceMessages(caller.log, lines.slice(0, throughLine), fromLine, options);
+    return {
+      entries: observed.entries.map((entry) => ({
+        ...entry,
+        origin: 'unverified',
+        contentSha256: sha(JSON.stringify(entry.texts)),
+      })),
+      limitations: observed.limitations.map((entry) => ({
+        ...entry,
+        id: sha(JSON.stringify({ session: caller.session, ...entry })),
+      })),
+      throughLine,
+      ...(observed.fullTranscript ? { fullTranscript: observed.fullTranscript } : {}),
+    };
+  }
   const entries = [];
   const limitations = [];
   const ids = new Map();
@@ -225,7 +262,7 @@ function validate(s, packet) {
   for (const [i, segment] of packet.segments.entries()) {
     assert(
       segment.generation === i + 1 &&
-        ['claude', 'codex'].includes(segment.engine) &&
+        ENGINES.includes(segment.engine) &&
         nonempty(segment.session) &&
         path.isAbsolute(segment.log) &&
         integer(segment.fromLine) &&
@@ -238,6 +275,20 @@ function validate(s, packet) {
         Array.isArray(segment.limitations),
       'invalid source segment',
     );
+    if (segment.fullTranscript !== undefined) {
+      const full = segment.fullTranscript;
+      assert(
+        segment.engine === 'antigravity' &&
+          full !== null &&
+          typeof full === 'object' &&
+          !Array.isArray(full) &&
+          path.isAbsolute(full.file) &&
+          full.file === antigravityFullTranscriptPath(segment.log) &&
+          integer(full.throughBytes) &&
+          /^[a-f0-9]{64}$/.test(full.prefixSha256),
+        'invalid full transcript source metadata',
+      );
+    }
     const known = [...s.retired, s.owner][i];
     assert(
       known && known.session === segment.session && known.engine === segment.engine && known.log === segment.log,
@@ -337,16 +388,35 @@ export function captureSources(s, { fromLine, scope } = {}) {
     integer(fromLine) && nonempty(scope),
     'first capture in each session requires --from-line and --scope describing the task boundary',
   );
-  const bytes = regular(s.owner.log);
-  if (same)
-    assert(
-      bytes.length >= last.throughBytes && sha(bytes.subarray(0, last.throughBytes)) === last.prefixSha256,
-      'the captured log prefix changed or was truncated; retained evidence is unchanged',
-    );
-  const observed = sourceMessages(s.owner, bytes, fromLine);
+  const { bytes, observed, excludedTextEntries } = readSettledSnapshot(s.owner.engine, () => {
+    const primaryBytes = regular(s.owner.log);
+    let companionBytes = null;
+    if (same) {
+      assert(
+        primaryBytes.length >= last.throughBytes &&
+          sha(primaryBytes.subarray(0, last.throughBytes)) === last.prefixSha256,
+        'the captured log prefix changed or was truncated; retained evidence is unchanged',
+      );
+      if (last.fullTranscript) {
+        companionBytes = regular(last.fullTranscript.file);
+        assert(
+          companionBytes.length >= last.fullTranscript.throughBytes &&
+            sha(companionBytes.subarray(0, last.fullTranscript.throughBytes)) === last.fullTranscript.prefixSha256,
+          'the captured full transcript prefix changed or was truncated; retained evidence is unchanged',
+        );
+      }
+    }
+    const readFull = s.owner.engine === 'antigravity' ? createAntigravityFullReader(s.owner.log, companionBytes) : null;
+    const scoped = sourceMessages(s.owner, primaryBytes, fromLine, { fullBytes: companionBytes, readFull });
+    const excluded =
+      fromLine === 1
+        ? 0
+        : sourceMessages(s.owner, primaryBytes, 1, { fullBytes: companionBytes, readFull }).entries.filter(
+            (v) => v.line < fromLine,
+          ).length;
+    return { bytes: primaryBytes, observed: scoped, excludedTextEntries: excluded };
+  });
   assert(observed.entries.length, 'no text messages in the selected range; inspect the source and task boundary');
-  const excludedTextEntries =
-    fromLine === 1 ? 0 : sourceMessages(s.owner, bytes, 1).entries.filter((v) => v.line < fromLine).length;
   const segment = {
     generation: s.generation,
     ...s.owner,
@@ -619,12 +689,23 @@ export function amendTransferSources(s, { expectedRevision, recordFile }) {
 export function verifyCurrentSource(s) {
   const last = readSources(s).packet.segments.at(-1);
   assert(last.generation === s.generation, 'current generation has no source capture');
-  const bytes = regular(s.owner.log);
-  assert(
-    bytes.length >= last.throughBytes && sha(bytes.subarray(0, last.throughBytes)) === last.prefixSha256,
-    'frozen source prefix changed or was truncated',
-  );
-  const observed = sourceMessages(s.owner, bytes, last.fromLine);
+  const observed = readSettledSnapshot(s.owner.engine, () => {
+    const bytes = regular(s.owner.log);
+    assert(
+      bytes.length >= last.throughBytes && sha(bytes.subarray(0, last.throughBytes)) === last.prefixSha256,
+      'frozen source prefix changed or was truncated',
+    );
+    let fullBytes = null;
+    if (last.fullTranscript) {
+      fullBytes = regular(last.fullTranscript.file);
+      assert(
+        fullBytes.length >= last.fullTranscript.throughBytes &&
+          sha(fullBytes.subarray(0, last.fullTranscript.throughBytes)) === last.fullTranscript.prefixSha256,
+        'frozen full transcript prefix changed or was truncated',
+      );
+    }
+    return sourceMessages(s.owner, bytes, last.fromLine, { fullBytes });
+  });
   assert(
     JSON.stringify(observed.entries) === JSON.stringify(last.entries) &&
       observed.limitations.every((v) => last.limitations.some((old) => JSON.stringify(old) === JSON.stringify(v))),

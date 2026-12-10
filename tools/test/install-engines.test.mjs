@@ -67,7 +67,7 @@ test('detectEngines recognizes CLI on PATH, config directories, ownership receip
   assert.equal(detected.skillScopes.length, 2);
   assert.deepEqual(detected.skillScopes[0].engines, ['codex', 'antigravity']);
   assert.deepEqual(detected.skillScopes[1].engines, ['claude']);
-  assert.deepEqual(detected.hookEngines, ['codex', 'claude']);
+  assert.deepEqual(detected.hookEngines, ['codex', 'claude', 'antigravity']);
 });
 
 test('detectEngines simulates Windows Path/PATHEXT lookup and deduplicates shared scopes across platforms', () => {
@@ -156,7 +156,7 @@ test('built-in engine descriptors are deeply frozen while replacement descriptor
   const host = { platform: 'linux', env: {}, home: '/home/tester' };
   assert.deepEqual(
     supportHookScopes(host).map((scope) => scope.engine),
-    ['codex', 'claude'],
+    ['codex', 'claude', 'antigravity'],
   );
 
   const customDescriptors = [
@@ -548,7 +548,7 @@ test('CLI --engine antigravity links ~/.agents/skills without touching Codex/Cla
   const linked = runCli(home, ['link', '--engine', 'antigravity'], { CODEX_HOME: 'relative/codex' });
   assert.equal(linked.status, 0, linked.stderr);
   assert.match(linked.stdout, /engines selected: antigravity \(explicit --engine\)/);
-  assert.match(linked.stdout, /hooks note antigravity: successor support hooks are not managed for antigravity yet/);
+  assert.match(linked.stdout, /hooks installed .*\.gemini[/\\]config[/\\]hooks\.json/);
   assert.doesNotMatch(linked.stdout, /developer_instructions/);
   assert.equal(fs.existsSync(path.join(home, '.codex')), false, 'Codex dir untouched');
   assert.equal(fs.existsSync(path.join(home, '.claude')), false, 'Claude dir untouched');
@@ -557,10 +557,11 @@ test('CLI --engine antigravity links ~/.agents/skills without touching Codex/Cla
   // Supports --engine before <set> as well.
   const checked = runCli(home, ['check', '--engine', 'antigravity', 'workflow'], { CODEX_HOME: 'relative/codex' });
   assert.equal(checked.status, 0, checked.stderr);
-  assert.match(checked.stdout, /hooks note antigravity:/);
+  assert.match(checked.stdout, /hooks ok .*\.gemini[/\\]config[/\\]hooks\.json/);
 
   // Orphaned shared ~/.agents/skills links must NOT supply a scope to `link`:
   // link refuses zero-engine hosts with no writes, while check/unlink retain reach without hooks.
+  fs.rmSync(path.join(home, '.gemini'), { recursive: true });
   const orphanLink = runCli(home, ['link']);
   assert.equal(orphanLink.status, 1);
   assert.match(orphanLink.stderr, /no supported engines detected/);

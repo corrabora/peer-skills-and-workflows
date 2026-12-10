@@ -1,15 +1,22 @@
 # Installation
 
 Install the package as the `peer` plugin, or link a checkout's skills for
-development and writing-only use. Use one mode per engine: a linked `workflow`
-set and the plugin together run each Claude/Codex successor event twice, and
-linked skills in `~/.agents/skills` also overlap with an installed Antigravity
-plugin (see [Overlap](#overlap)).
+development and writing-only use. Use one mode per engine. A linked `workflow`
+set and the plugin can both run successor hooks. Linked skills in
+`~/.agents/skills` also overlap with an installed Antigravity plugin. See
+[Overlap](#overlap).
 
 Both modes need Node.js 22 or later. The binding tools require Git 2.31 or
 later; peer work, succession and supervised workers require Orca and its
 installed `orchestration` skill. The YAML and Ajv dependencies ship in
 `tools/vendor/`, so neither mode runs npm or downloads anything at run time.
+Antigravity registration and observation require the built-in `node:sqlite`
+module for read-only root identity in `conversation_summaries.db` and valid
+root JSONL, and also use `node:sqlite` for turn classification. Use Node.js
+22.13 or later when running its helper or hooks. Older Node 22 builds may lack
+the module or require `--experimental-sqlite`. Check the Node executable used
+by the hook with `node -e "require('node:sqlite')"`.
+[Node.js SQLite API](https://nodejs.org/api/sqlite.html).
 
 ## Plugin
 
@@ -69,8 +76,8 @@ Antigravity; a matching request also selects it automatically. For Codex, add
 the [session instructions](../README.md#codex-environment) yourself, then
 review the plugin's three successor hooks in `/hooks`; installation never
 records hook trust. Without an enabled succession chain, the hooks return
-nothing. Antigravity's native plugin manifest does not yet declare `successor`
-lifecycle hooks.
+nothing. The installed Antigravity plugin loads its three successor commands
+from the payload's root `hooks.json` under the named group `peer-successor`.
 Actual changes to the installed payload, including instruction-only updates,
 can require fresh hook review. This layout prevents approval churn from Git
 metadata; it does not disable content-bound approval.
@@ -186,8 +193,7 @@ Removal leaves bindings, run records, scratch and succession state in the
 
 ### Overlap
 
-A linked `workflow` set installs Claude and Codex user hooks; the plugin
-declares the same three hooks for those engines, and both run. Writing-only
+A linked `workflow` set and the plugin both supply successor handlers. Writing-only
 links install no hooks. Linked skills also appear unqualified beside the
 `peer:` ones. Check `/hooks` in Claude and Codex for successor commands from
 both sources.
@@ -197,8 +203,13 @@ Antigravity discovers both `~/.gemini/config/plugins/peer` and
 `~/.agents/skills`:
 
 - **Same-engine overlap:** installing the Antigravity plugin while also keeping
-  linked skills in `~/.agents/skills` exposes the same sixteen skill names from
-  both locations. Check `agy plugin list --json` beside `~/.agents/skills/`.
+  linked skills in `~/.agents/skills` exposes the same skill names from both
+  locations. Run `agy plugin list --json` and inspect the skill links. With
+  linked Antigravity hooks, both sources can run the `peer-successor` group.
+  In `agy`, open `/hooks` and compare the commands with the installed plugin
+  relative helper and the checkout's absolute helper. Exercise a registered
+  root conversation with each source enabled alone to establish which source
+  delivered its reminder.
 - **Cross-engine overlap (Codex linked + Antigravity plugin):** linking skills
   for Codex populates `~/.agents/skills`, which Antigravity also reads alongside
   `~/.gemini/config/plugins/peer`.
@@ -255,11 +266,36 @@ and is outside Plan 0006.
   helper call. Auto mode ran the successful read-only retry outside that
   sandbox. Passing the ZIP directly to `agy plugin install` returned
   `install target must be a directory`.
-- **Pending production check.** After publication, validate the catalog's
-  GitHub Release URL for `v0.1.0` by fetching the archive and verifying its
-  digest.
-- **Other unverified surfaces.** Antigravity App and IDE, Antigravity
-  `successor` hooks and transcripts, Codex and Claude desktop apps,
+- **Pending production check.** After publication, validate the published
+  archive URL and SHA-256 pinned in both active archive-backed catalogs
+  (`.antigravity-plugin/marketplace.json` and `.claude-plugin/marketplace.json`)
+  by fetching the archive and verifying its digest.
+- **Antigravity succession (`agy 1.5.25` and `1.5.26`, macOS with Orca).**
+  In disposable CLI profiles, `agy 1.5.25` Agent Client Protocol (ACP) runs
+  observed `PreInvocation` reminders and `Stop` continuations in both native
+  plugin and linked installs, and an ordinary `agy 1.5.25` Orca handoff
+  completed with external chain storage that required permission prompts
+  (unattended operation remains unverified). On both isolated `agy 1.5.26` ACP
+  native and linked routes, fresh unregistered `SessionStart` stayed quiet and
+  a resumed registered root received its reminder from the first `PreInvocation`
+  of the next prompt before the model responded. Interactive `agy 1.5.26` resume
+  and steering remain unobserved. Antigravity registration and observation
+  require working `node:sqlite`, readable corroborating root registry data in
+  `conversation_summaries.db`, and a valid root JSONL transcript. After root
+  identity and source checks succeed, steering-metadata, step-match, or
+  producer-version problems degrade turn classification only (which requires a
+  verified CLI version's matching conversation database and diagnostic logs).
+  Continued registration and reminders after a CLI update are verified only by
+  deterministic fixtures when those root identity and valid JSONL prerequisites
+  hold; live delivery on an actual updated CLI with unverified private telemetry
+  remains unobserved. During an observation outage, the observer reports turns
+  as unverified and adds no turns: an established verified turn count can still
+  meet the turn threshold, an unverified `Stop` continuation supplies no new due
+  evidence or transfer authority, and the compaction threshold and a requested
+  handoff still apply. Original instruction capture uses the JSONL files. Use
+  the explicit observer check when hook delivery is uncertain.
+  [Successor mechanics](../skills/successor/references/mechanics.md#hook-reminders).
+- **Other unverified surfaces.** Antigravity App and IDE, Codex and Claude desktop apps,
   private-repository authentication, native CLI execution on Linux and
   Windows, other client versions, live-session hot reload, and Codex trust
   through the `/hooks` screen.
@@ -373,12 +409,12 @@ only when `codex` is selected; installation never edits Codex configuration.
 ### Successor support hooks
 
 Workflow installation merges successor's `SessionStart`, `UserPromptSubmit`
-and `Stop` commands into `~/.codex/hooks.json` (when `codex` is selected) and
-`~/.claude/settings.json` (when `claude` is selected), preserving unrelated
-entries. Selecting `--engine antigravity` alone links `~/.agents/skills`
-without creating, checking or modifying Codex or Claude hook files (Antigravity
-`successor` hooks are not yet managed by the installer). An absolute
-`CODEX_HOME` changes the Codex hook directory; a relative value is rejected
+and `Stop` commands into `~/.codex/hooks.json` for Codex and
+`~/.claude/settings.json` for Claude. For Antigravity it manages the named
+`peer-successor` group in `~/.gemini/config/hooks.json` with `SessionStart`,
+`PreInvocation` and `Stop`. Use `node tools/install.mjs link workflow --engine antigravity`
+to select Antigravity's hook settings and shared `~/.agents/skills` scope.
+An absolute `CODEX_HOME` changes the Codex hook directory; a relative value is rejected
 when `codex` is selected. An absolute `CLAUDE_CONFIG_DIR` changes Claude's
 settings and skill directories. User hooks apply across repositories; sessions
 without an enabled succession chain receive no instructions from them.

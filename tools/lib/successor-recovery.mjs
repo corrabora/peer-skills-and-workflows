@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ENGINES } from './succession.mjs';
 
 const assert = (v, message) => {
   if (!v) throw new Error(`recovery: ${message}`);
@@ -72,9 +73,7 @@ export function retainRecovery(s, caller, action, file, expectedTitles) {
   const subject = r.successor;
   if (subject !== null)
     assert(
-      ['claude', 'codex'].includes(subject?.engine) &&
-        (subject.session === null || text(subject.session)) &&
-        text(subject.handle),
+      ENGINES.includes(subject?.engine) && (subject.session === null || text(subject.session)) && text(subject.handle),
       'identify the exact successor handle and known session',
     );
   const decision = (owner) => {

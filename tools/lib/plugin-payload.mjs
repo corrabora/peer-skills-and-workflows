@@ -7,9 +7,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { lintTargets } from './lint.mjs';
+import { antigravityHookDefinitions } from './successor-hook-events.mjs';
+export { ANTIGRAVITY_HOOK_EVENTS, ANTIGRAVITY_HOOK_GROUP } from './successor-hook-events.mjs';
 
 /** Payload directory, relative to the authoring checkout; Codex selects it directly and archive catalogs package it. */
 export const PAYLOAD_DIRECTORY = 'plugins/peer';
+export const ANTIGRAVITY_PLUGIN_HOOKS_FILE = 'hooks.json';
+export const ANTIGRAVITY_PLUGIN_HOOK_COMMAND = 'node "tools/successor.mjs" hook --engine antigravity';
+
+export function antigravityPluginHooksBytes() {
+  const definition = antigravityHookDefinitions(ANTIGRAVITY_PLUGIN_HOOK_COMMAND);
+  return Buffer.from(`${JSON.stringify(definition, null, 2)}\n`);
+}
 
 /** Authoring paths copied into the payload, with their relative layout preserved. */
 export const PAYLOAD_PARTS = [
@@ -149,6 +158,7 @@ export function payloadFiles(sourceRoot) {
     if (parent !== '.') requireRealDirectories(sourceRoot, parent);
     visit(part);
   }
+  if (!files.includes(ANTIGRAVITY_PLUGIN_HOOKS_FILE)) files.push(ANTIGRAVITY_PLUGIN_HOOKS_FILE);
   return files.sort(byCodeUnit);
 }
 
@@ -183,6 +193,7 @@ export function checkPayloadLintCoverage({ sourceRoot, out }) {
 export function generatePluginPayload(sourceRoot) {
   const files = payloadFiles(sourceRoot);
   const manifest = runtimeManifestBytes(sourceRoot);
+  const antigravityHooks = antigravityPluginHooksBytes();
   requireUnlinkedOutput(sourceRoot);
   const target = path.join(sourceRoot, ...PAYLOAD_DIRECTORY.split('/'));
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -191,6 +202,10 @@ export function generatePluginPayload(sourceRoot) {
     for (const relative of files) {
       const destination = path.join(staging, ...relative.split('/'));
       fs.mkdirSync(path.dirname(destination), { recursive: true });
+      if (relative === ANTIGRAVITY_PLUGIN_HOOKS_FILE) {
+        fs.writeFileSync(destination, antigravityHooks);
+        continue;
+      }
       fs.copyFileSync(path.join(sourceRoot, ...relative.split('/')), destination);
       if (relative === 'package.json') fs.writeFileSync(destination, manifest);
     }
@@ -208,6 +223,7 @@ export function checkPluginPayload({ sourceRoot, out }) {
   try {
     const expected = payloadFiles(sourceRoot);
     const manifest = runtimeManifestBytes(sourceRoot);
+    const antigravityHooks = antigravityPluginHooksBytes();
     requireUnlinkedOutput(sourceRoot);
     const target = path.join(sourceRoot, ...PAYLOAD_DIRECTORY.split('/'));
     const directories = new Set(['']);
@@ -234,8 +250,13 @@ export function checkPluginPayload({ sourceRoot, out }) {
     for (const file of actual) if (!expectedSet.has(file)) throw new Error(`unexpected file ${file}`);
     for (const file of expected) {
       if (!actualSet.has(file)) throw new Error(`missing file ${file}`);
-      const original = path.join(sourceRoot, file);
       const copy = path.join(target, file);
+      if (file === ANTIGRAVITY_PLUGIN_HOOKS_FILE) {
+        if (!antigravityHooks.equals(fs.readFileSync(copy))) throw new Error(`content differs: ${file}`);
+        if ((fs.statSync(copy).mode & 0o111) !== 0) throw new Error(`executable mode differs: ${file}`);
+        continue;
+      }
+      const original = path.join(sourceRoot, file);
       const bytes = file === 'package.json' ? manifest : fs.readFileSync(original);
       if (!bytes.equals(fs.readFileSync(copy))) throw new Error(`content differs: ${file}`);
       if ((fs.statSync(original).mode & 0o111) !== (fs.statSync(copy).mode & 0o111)) {

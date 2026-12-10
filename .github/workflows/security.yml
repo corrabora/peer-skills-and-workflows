@@ -19,11 +19,14 @@ on:
       - tools/security-review.mjs
       - tools/lib/security-*.mjs
       # Shared modules the security command loads.
+      - tools/lib/antigravity-instructions.mjs
+      - tools/lib/antigravity-transcript.mjs
       - tools/lib/cli.mjs
       - tools/lib/git.mjs
       - tools/lib/lint.mjs
       - tools/lib/paths.mjs
       - tools/lib/plugin-payload.mjs
+      - tools/lib/successor-hook-events.mjs
       - tools/lib/vendor.mjs
       - tools/test/security-*.test.mjs
       - tools/test/fixtures/npm-*.json

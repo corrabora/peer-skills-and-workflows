@@ -396,9 +396,10 @@ interruption.
 
 ## Findings log
 
-`findings.md` keeps one row per stable finding ID (`F-0001`, never reused) for
-every finding of every severity, `note` included and whichever set raised it,
-and records, separately: the source sets and grades as reported; the peer
+`findings.md` keeps one row per stable finding ID (`F-<NNNN>`, four-digit
+zero-padded, never reused) for every finding of every severity, `note`
+included and whichever set raised it, and records, separately: the source
+sets and grades as reported; the peer
 result (agreed, by explicit assent, under the requirement-strength rule or
 under the severity rule with both actual grades and the completed-round count
 ([ADJUDICATION.md](ADJUDICATION.md#reconciliation)); resolved by swap under

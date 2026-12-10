@@ -32,7 +32,7 @@ operator is asked to decide.>
 
 | ID | Severity | Issue | Sources | Recommended result | Resolution | Human disposition required | Human decision | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [F-0001](#f-0001) | | | | | | | | |
+| [F-<NNNN>](#f-<nnnn>) | | | | | | | | |
 
 ## Automatic pairs
 
@@ -43,9 +43,9 @@ complete briefs below. Write "None" when there are no automatic pairs.>
 
 ## Complete briefs
 
-<a id="f-0001"></a>
+<a id="f-<nnnn>"></a>
 
-### F-0001 — <short title>
+### F-<NNNN> — <short title>
 
 **Finding summary.** <The issue in a few sentences.>
 

@@ -19,7 +19,9 @@ import {
   titles,
   update,
 } from '../lib/successor.mjs';
+import { decodeHookEvent } from '../lib/successor-hook-events.mjs';
 import { isWithin, machineBase } from '../lib/paths.mjs';
+import { writeAntigravityRegistry, writeAntigravitySteeringMetadata } from '../test-support/antigravity-fixture.mjs';
 
 // A commit hook exports its repository and index. Keep this test worker and
 // the helper's Git subprocesses confined to the temporary fixture repositories.
@@ -491,4 +493,841 @@ test('hook configuration quotes paths, produces parseable protocol output and re
   });
   assert.equal(h.status, 0, h.stderr);
   assert.deepEqual(JSON.parse(h.stdout), {});
+});
+
+test('antigravity hooks restore context, deduplicate PreInvocation per turn, and guard Stop continuation across executionNum and continuationActive', () => {
+  const f = fixture();
+  const sessionId = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(f.host.home, '.gemini', 'antigravity-cli');
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(appData, sessionId, [
+    { step_index: 0, created_at: '2026-12-07T03:06:01Z' },
+    { step_index: 2, created_at: '2026-12-07T03:06:20Z' },
+  ]);
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  const records = [
+    {
+      step_index: 0,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:06:01Z',
+    },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE' },
+    {
+      step_index: 2,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:06:20Z',
+    },
+  ];
+  const encoded = records.map(JSON.stringify).join('\n') + '\n';
+  fs.writeFileSync(primaryLog, encoded);
+  fs.writeFileSync(fullLog, encoded);
+
+  const caller = { engine: 'antigravity', session: sessionId, log: primaryLog };
+  const chain = initialize({ caller, workspace: f.workspace, task: 'Antigravity hook check', turns: 2, host: f.host });
+
+  const start = hook(
+    'antigravity',
+    {
+      hookEventName: 'SessionStart',
+      conversationId: sessionId,
+      rootConversationId: sessionId,
+      transcriptPath: fullLog,
+    },
+    { host: f.host, skill: '/skill/SKILL.md' },
+  );
+  assert.equal(start.injectSteps?.length, 1);
+  assert.match(start.injectSteps[0].systemMessage?.systemMessage ?? '', /2\/2 turns.*Succession is due/);
+
+  const pre0 = hook(
+    'antigravity',
+    {
+      hookEventName: 'PreInvocation',
+      conversationId: sessionId,
+      rootConversationId: sessionId,
+      transcriptPath: fullLog,
+      invocationNum: 0,
+      initialNumSteps: 3,
+    },
+    { host: f.host, skill: '/skill/SKILL.md' },
+  );
+  assert.equal(pre0.injectSteps?.length, 1);
+  assert.match(pre0.injectSteps[0].systemMessage?.systemMessage ?? '', /2\/2 turns.*Succession is due/);
+
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      {
+        hookEventName: 'PreInvocation',
+        conversationId: sessionId,
+        rootConversationId: sessionId,
+        transcriptPath: fullLog,
+        invocationNum: 1,
+        initialNumSteps: 5,
+      },
+      { host: f.host, skill: '/skill/SKILL.md' },
+    ),
+    {},
+  );
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      {
+        hookEventName: 'PreInvocation',
+        conversationId: sessionId,
+        rootConversationId: sessionId,
+        transcriptPath: fullLog,
+        invocationNum: 0,
+        initialNumSteps: 3,
+      },
+      { host: f.host, skill: '/skill/SKILL.md' },
+    ),
+    {},
+  );
+
+  for (const stopEvent of [
+    { continuationActive: false, executionNum: 1, fullyIdle: true },
+    { continuationActive: true, executionNum: 0, fullyIdle: true },
+  ]) {
+    assert.deepEqual(
+      hook(
+        'antigravity',
+        {
+          hookEventName: 'Stop',
+          conversationId: sessionId,
+          rootConversationId: sessionId,
+          transcriptPath: fullLog,
+          ...stopEvent,
+        },
+        { host: f.host, skill: '/skill/SKILL.md' },
+      ),
+      {},
+    );
+  }
+
+  const stop0 = hook(
+    'antigravity',
+    {
+      hookEventName: 'Stop',
+      conversationId: sessionId,
+      rootConversationId: sessionId,
+      transcriptPath: fullLog,
+      continuationActive: false,
+      executionNum: 0,
+      fullyIdle: true,
+    },
+    { host: f.host, skill: '/skill/SKILL.md' },
+  );
+  assert.equal(stop0.decision, 'continue');
+  assert.match(stop0.reason, /Succession is due/);
+
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      {
+        hookEventName: 'Stop',
+        conversationId: sessionId,
+        rootConversationId: sessionId,
+        transcriptPath: fullLog,
+        continuationActive: false,
+        executionNum: 0,
+        fullyIdle: true,
+      },
+      { host: f.host, skill: '/skill/SKILL.md' },
+    ),
+    {},
+  );
+
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      {
+        hookEventName: 'SessionStart',
+        conversationId: crypto.randomUUID(),
+        rootConversationId: sessionId,
+        transcriptPath: fullLog,
+      },
+      { host: f.host, skill: '/skill/SKILL.md' },
+    ),
+    {},
+  );
+
+  // The next prompt has flushed, but its steering metadata has not. The
+  // native first invocation still distinguishes this Stop from the first one.
+  const unverifiedInput = `${JSON.stringify({
+    step_index: 3,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    status: 'DONE',
+    created_at: '2026-12-07T03:06:40Z',
+  })}\n`;
+  for (const file of [primaryLog, fullLog]) fs.appendFileSync(file, unverifiedInput);
+  const rootEvent = { conversationId: sessionId, rootConversationId: sessionId, transcriptPath: fullLog };
+  const options = { host: f.host, skill: '/skill/SKILL.md' };
+  const pre = hook(
+    'antigravity',
+    { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+    options,
+  );
+  assert.match(pre.injectSteps?.[0]?.systemMessage?.systemMessage ?? '', /observation is unverified/);
+  const laterStop = {
+    ...rootEvent,
+    hookEventName: 'Stop',
+    continuationActive: false,
+    executionNum: 0,
+    fullyIdle: true,
+  };
+  const continued = hook('antigravity', laterStop, options);
+  assert.equal(continued.decision, 'continue');
+  assert.match(continued.reason, /observation is unverified/);
+  assert.deepEqual(hook('antigravity', laterStop, options), {});
+  assert.equal(report(readChain(chain.root)).countsReport.turns.count, 2);
+});
+
+test('antigravity PreInvocation delivers explicit observation reminders before prompt flush and after a newly due checkpoint while suppressing overlap', () => {
+  const f = fixture();
+  const sessionId = '9d0a1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b';
+  const appData = path.join(f.host.home, '.gemini', 'antigravity-cli');
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(appData, sessionId, [{ step_index: 0, created_at: '2026-12-07T03:10:01Z' }]);
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  const initialRecords = [
+    {
+      step_index: 0,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:10:01Z',
+    },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE' },
+    { step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE' },
+  ];
+  const encoded = initialRecords.map(JSON.stringify).join('\n') + '\n';
+  fs.writeFileSync(primaryLog, encoded);
+  fs.writeFileSync(fullLog, encoded);
+
+  const caller = { engine: 'antigravity', session: sessionId, log: primaryLog };
+  const chain = initialize({
+    caller,
+    workspace: f.workspace,
+    task: 'Antigravity PreInvocation transitions',
+    turns: 5,
+    compactions: 1,
+    host: f.host,
+  });
+  const rootEvent = { conversationId: sessionId, rootConversationId: sessionId, transcriptPath: fullLog };
+  const options = { host: f.host, skill: '/skill/SKILL.md' };
+
+  const pre1 = hook(
+    'antigravity',
+    { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 1 },
+    options,
+  );
+  assert.match(pre1.injectSteps?.[0]?.systemMessage?.systemMessage ?? '', /0\/1 compactions, 1\/5 turns/);
+
+  // A corroborated fresh first invocation arrives before the new prompt flushes
+  // to transcript.jsonl (lastStep is still 2, initialNumSteps is 3).
+  const preFlush = hook(
+    'antigravity',
+    { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 3 },
+    options,
+  );
+  assert.match(preFlush.injectSteps?.[0]?.systemMessage?.systemMessage ?? '', /Run the helper observe check/);
+  assert.equal(report(readChain(chain.root)).countsReport.turns.count, 1);
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 3 },
+      options,
+    ),
+    {},
+  );
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 1, initialNumSteps: 4 },
+      options,
+    ),
+    {},
+  );
+
+  // A completed compaction makes the chain due without adding a new turn.
+  // A later model record has already flushed when this hook reads the log.
+  const checkpoint = `${JSON.stringify({
+    step_index: 3,
+    source: 'SYSTEM',
+    type: 'CHECKPOINT',
+    status: 'DONE',
+    created_at: '2026-12-07T03:11:00Z',
+  })}\n`;
+  const modelRecord = `${JSON.stringify({
+    step_index: 4,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+  })}\n`;
+  for (const file of [primaryLog, fullLog]) fs.appendFileSync(file, checkpoint + modelRecord);
+
+  const preDueCompaction = hook(
+    'antigravity',
+    { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+    options,
+  );
+  assert.match(
+    preDueCompaction.injectSteps?.[0]?.systemMessage?.systemMessage ?? '',
+    /1\/1 compactions, 1\/5 turns.*Succession is due/,
+  );
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+      options,
+    ),
+    {},
+  );
+  assert.equal(report(readChain(chain.root)).countsReport.compactions.count, 1);
+  assert.equal(report(readChain(chain.root)).countsReport.turns.count, 1);
+});
+
+test('antigravity hook suppresses Stop continuation and writes no stale state when the chain settles before lock acquisition', (t) => {
+  const f = fixture();
+  const sessionId = 'e10a1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2e';
+  const appData = path.join(f.host.home, '.gemini', 'antigravity-cli');
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(appData, sessionId, [{ step_index: 0, created_at: '2026-12-07T03:15:01Z' }]);
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  const encoded = `${JSON.stringify({
+    step_index: 0,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    status: 'DONE',
+    created_at: '2026-12-07T03:15:01Z',
+  })}\n`;
+  fs.writeFileSync(primaryLog, encoded);
+  fs.writeFileSync(fullLog, encoded);
+
+  const caller = { engine: 'antigravity', session: sessionId, log: primaryLog };
+  const chain = initialize({ caller, workspace: f.workspace, task: 'Settlement overlap', turns: 1, host: f.host });
+  const lockFile = path.join(chain.root, '.lock');
+  const stateFile = path.join(chain.root, 'state.json');
+  const origOpen = fs.openSync;
+  let settledDuringOverlap = false;
+  let settledBytes = null;
+  t.mock.method(fs, 'openSync', (target, ...options) => {
+    if (!settledDuringOverlap && String(target) === lockFile) {
+      settledDuringOverlap = true;
+      update(chain.root, caller, 'complete', {}, f.host);
+      settledBytes = fs.readFileSync(stateFile, 'utf8');
+    }
+    return origOpen(target, ...options);
+  });
+
+  const stop = hook(
+    'antigravity',
+    {
+      hookEventName: 'Stop',
+      conversationId: sessionId,
+      rootConversationId: sessionId,
+      transcriptPath: fullLog,
+      continuationActive: false,
+      executionNum: 0,
+      fullyIdle: true,
+    },
+    { host: f.host, skill: '/skill/SKILL.md' },
+  );
+  assert.equal(settledDuringOverlap, true);
+  assert.deepEqual(stop, {});
+  assert.equal(readChain(chain.root).status, 'complete');
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), settledBytes);
+});
+
+test('antigravity legacy v1 delivery history stays readable and conservative until a later boundary is corroborated', () => {
+  const f = fixture();
+  const sessionId = 'f20a1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2f';
+  const appData = path.join(f.host.home, '.gemini', 'antigravity-cli');
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(appData, sessionId, [
+    { step_index: 0, created_at: '2026-12-07T03:20:01Z' },
+    { step_index: 2, created_at: '2026-12-07T03:20:20Z' },
+  ]);
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  const encoded =
+    [
+      {
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-07T03:20:01Z',
+      },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE' },
+      {
+        step_index: 2,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-07T03:20:20Z',
+      },
+    ]
+      .map(JSON.stringify)
+      .join('\n') + '\n';
+  fs.writeFileSync(primaryLog, encoded);
+  fs.writeFileSync(fullLog, encoded);
+
+  const caller = { engine: 'antigravity', session: sessionId, log: primaryLog };
+  const chain = initialize({ caller, workspace: f.workspace, task: 'Legacy v1 delivery', turns: 2, host: f.host });
+  const stateFile = path.join(chain.root, 'state.json');
+  const legacy = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  legacy.antigravityHookDelivery = {
+    [sessionId]: { invocationStepCount: 3, remindedTurn: 2, continuedTurn: 2 },
+  };
+  fs.writeFileSync(stateFile, `${JSON.stringify(legacy, null, 2)}\n`);
+  assert.deepEqual(readChain(chain.root).antigravityHookDelivery[sessionId], {
+    invocationStepCount: 3,
+    remindedTurn: 2,
+    continuedTurn: 2,
+  });
+
+  const rootEvent = { conversationId: sessionId, rootConversationId: sessionId, transcriptPath: fullLog };
+  const options = { host: f.host, skill: '/skill/SKILL.md' };
+  const stopEvent = {
+    ...rootEvent,
+    hookEventName: 'Stop',
+    continuationActive: false,
+    executionNum: 0,
+    fullyIdle: true,
+  };
+  assert.deepEqual(hook('antigravity', stopEvent, options), {});
+
+  // Unverified input without a corroborated fresh first invocation stays suppressed.
+  const unverifiedInput = `${JSON.stringify({
+    step_index: 3,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    status: 'DONE',
+    created_at: '2026-12-07T03:20:40Z',
+  })}\n`;
+  for (const file of [primaryLog, fullLog]) fs.appendFileSync(file, unverifiedInput);
+  assert.deepEqual(hook('antigravity', stopEvent, options), {});
+
+  // A corroborated fresh first invocation migrates the legacy boundary and allows one Stop.
+  const pre = hook(
+    'antigravity',
+    { ...rootEvent, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+    options,
+  );
+  assert.match(pre.injectSteps?.[0]?.systemMessage?.systemMessage ?? '', /observation is unverified/);
+  const continued = hook('antigravity', stopEvent, options);
+  assert.equal(continued.decision, 'continue');
+  assert.deepEqual(hook('antigravity', stopEvent, options), {});
+  assert.equal(report(readChain(chain.root)).countsReport.turns.count, 2);
+});
+
+function antigravityRoot(f, { version = '1.5.25', inputs = [0, 2] } = {}) {
+  const sessionId = crypto.randomUUID();
+  const appData = path.join(f.host.home, '.gemini', 'antigravity-cli');
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  const at = (step) => new Date(Date.parse('2026-12-07T04:00:00Z') + step * 10_000).toISOString();
+  const steps = inputs.map((step_index) => ({ step_index, created_at: at(step_index) }));
+  const metadata = writeAntigravitySteeringMetadata(appData, sessionId, steps, { version });
+  const records = inputs.flatMap((step_index) => [
+    {
+      step_index,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: at(step_index),
+      content: `<USER_REQUEST>\nRequest ${step_index}.\n</USER_REQUEST>`,
+    },
+    { step_index: step_index + 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE' },
+  ]);
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  const encoded = records.map((record) => JSON.stringify(record)).join('\n') + '\n';
+  fs.writeFileSync(primaryLog, encoded);
+  fs.writeFileSync(fullLog, encoded);
+  const event = { conversationId: sessionId, rootConversationId: sessionId, transcriptPath: fullLog };
+  return { sessionId, appData, primaryLog, fullLog, event, at, ...metadata };
+}
+
+test('antigravity registers a fresh root and delivers its first PreInvocation reminder when the producer version is unverified', () => {
+  const f = fixture();
+  const root = antigravityRoot(f, { version: '9.9.9' });
+  const options = { host: f.host, skill: '/skill/SKILL.md' };
+  const caller = currentSession({ engine: 'antigravity', session: root.sessionId, log: root.primaryLog, host: f.host });
+  const chain = initialize({ caller, workspace: f.workspace, task: 'Unverified producer', turns: 2, host: f.host });
+  assert.equal(lookup('antigravity', root.sessionId, f.host).id, chain.id);
+
+  const counts = report(readChain(chain.root)).countsReport;
+  assert.equal(counts.turns.count, 0);
+  assert.match(counts.turns.unverified, /producer version '9\.9\.9' is not in verified versions/);
+  assert.equal(counts.due, false);
+
+  const pre = hook(
+    'antigravity',
+    { ...root.event, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+    options,
+  );
+  const message = pre.injectSteps?.[0]?.systemMessage?.systemMessage ?? '';
+  assert.match(message, new RegExp(`Succession ${chain.id}`));
+  assert.match(message, /turn observation is unverified/);
+  assert.doesNotMatch(message, /Succession is due/);
+});
+
+test('antigravity unverified Stop continues once before PreInvocation and once after a corroborated resumed PreInvocation without establishing due status', () => {
+  const f = fixture();
+  const root = antigravityRoot(f, { version: '9.9.9' });
+  const options = { host: f.host, skill: '/skill/SKILL.md' };
+  const caller = currentSession({ engine: 'antigravity', session: root.sessionId, log: root.primaryLog, host: f.host });
+  const chain = initialize({ caller, workspace: f.workspace, task: 'Unverified Stop policy', turns: 2, host: f.host });
+  const stopEvent = {
+    ...root.event,
+    hookEventName: 'Stop',
+    continuationActive: false,
+    executionNum: 0,
+    fullyIdle: true,
+  };
+
+  const firstStop = hook('antigravity', stopEvent, options);
+  assert.equal(firstStop.decision, 'continue');
+  assert.match(firstStop.reason, /turn observation is unverified/);
+  assert.match(firstStop.reason, /establishes no due status and authorizes no transfer/);
+  assert.doesNotMatch(firstStop.reason, /Succession is due/);
+  assert.deepEqual(hook('antigravity', stopEvent, options), {});
+  assert.equal(report(readChain(chain.root)).countsReport.due, false);
+
+  const resumedPre = hook(
+    'antigravity',
+    { ...root.event, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+    options,
+  );
+  assert.match(resumedPre.injectSteps?.[0]?.systemMessage?.systemMessage ?? '', /turn observation is unverified/);
+  assert.deepEqual(
+    hook(
+      'antigravity',
+      { ...root.event, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 4 },
+      options,
+    ),
+    {},
+  );
+
+  const secondStop = hook('antigravity', stopEvent, options);
+  assert.equal(secondStop.decision, 'continue');
+  assert.match(secondStop.reason, /turn observation is unverified/);
+  assert.doesNotMatch(secondStop.reason, /Succession is due/);
+  assert.deepEqual(hook('antigravity', stopEvent, options), {});
+  assert.equal(report(readChain(chain.root)).countsReport.due, false);
+});
+
+test('antigravity CLI keeps an established turn count across loss and recovery of steering verification', () => {
+  const f = fixture();
+  const root = antigravityRoot(f, { inputs: [0, 2] });
+  const env = { ...process.env, HOME: f.host.home };
+  const run = (args, input) => {
+    const r = spawnSync(process.execPath, [helper, ...args], { encoding: 'utf8', env, input });
+    return { status: r.status, stderr: r.stderr, json: r.stdout.trim() ? JSON.parse(r.stdout) : null };
+  };
+  const id = ['--engine', 'antigravity', '--session', root.sessionId];
+  const init = run([
+    'init',
+    ...id,
+    '--log',
+    root.primaryLog,
+    '--workspace',
+    f.workspace,
+    '--task',
+    'CLI loss',
+    '--turns',
+    '3',
+  ]);
+  assert.equal(init.status, 0, init.stderr);
+  const chainRoot = init.json.root;
+  assert.equal(init.json.countsReport.turns.count, 2);
+  assert.equal(init.json.countsReport.turns.unverified, undefined);
+
+  // A third prompt arrives, then the private conversation database is unavailable.
+  const third = { step_index: 4, created_at: root.at(4) };
+  writeAntigravitySteeringMetadata(root.appData, root.sessionId, [
+    { step_index: 0, created_at: root.at(0) },
+    { step_index: 2, created_at: root.at(2) },
+    third,
+  ]);
+  const record = `${JSON.stringify({ ...third, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nRequest 4.\n</USER_REQUEST>' })}\n`;
+  for (const file of [root.primaryLog, root.fullLog]) fs.appendFileSync(file, record);
+  const hidden = `${root.dbFile}.hidden`;
+  fs.renameSync(root.dbFile, hidden);
+
+  const lost = run(['observe', '--root', chainRoot, ...id]);
+  assert.equal(lost.status, 0, lost.stderr);
+  assert.equal(lost.json.countsReport.turns.count, 2);
+  assert.match(lost.json.countsReport.turns.unverified, /conversation metadata database .* is unavailable/);
+  assert.equal(lost.json.countsReport.due, false);
+  const status = run(['status', '--root', chainRoot]);
+  assert.match(status.json.countsReport.turns.unverified, /unavailable/);
+  const pre = run(
+    ['hook', '--engine', 'antigravity'],
+    JSON.stringify({ ...root.event, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 6 }),
+  );
+  assert.equal(pre.status, 0, pre.stderr);
+  assert.match(
+    pre.json.injectSteps[0].systemMessage.systemMessage,
+    /2\/3 established turns \(turn observation is unverified: .*unavailable/,
+  );
+  const show = spawnSync(
+    process.execPath,
+    [
+      path.join(path.dirname(helper), 'succession.mjs'),
+      'show',
+      '--counts',
+      init.json.counts,
+      '--compaction-threshold',
+      '3',
+      '--turn-threshold',
+      '3',
+    ],
+    { encoding: 'utf8', env },
+  );
+  assert.equal(show.status, 0, show.stderr);
+  assert.match(JSON.parse(show.stdout).turns.unverified, /unavailable/);
+
+  fs.renameSync(hidden, root.dbFile);
+  const recovered = run(['observe', '--root', chainRoot, ...id]);
+  assert.equal(recovered.status, 3, recovered.stderr);
+  assert.equal(recovered.json.countsReport.turns.count, 3);
+  assert.equal(recovered.json.countsReport.turns.unverified, undefined);
+  assert.equal(recovered.json.countsReport.due, true);
+  assert.equal(run(['observe', '--root', chainRoot, ...id]).json.countsReport.turns.count, 3);
+});
+
+test('antigravity keeps established-count due reminders, CLI exit 3, one Stop continuation, and quiet replay when verification is lost at threshold', () => {
+  const f = fixture();
+  const root = antigravityRoot(f, { inputs: [0, 2] });
+  const env = { ...process.env, HOME: f.host.home };
+  const run = (args, input) => {
+    const r = spawnSync(process.execPath, [helper, ...args], { encoding: 'utf8', env, input });
+    return { status: r.status, stderr: r.stderr, json: r.stdout.trim() ? JSON.parse(r.stdout) : null };
+  };
+  const id = ['--engine', 'antigravity', '--session', root.sessionId];
+  const init = run([
+    'init',
+    ...id,
+    '--log',
+    root.primaryLog,
+    '--workspace',
+    f.workspace,
+    '--task',
+    'Due at outage',
+    '--turns',
+    '2',
+  ]);
+  assert.equal(init.status, 3, init.stderr);
+  const chainRoot = init.json.root;
+  assert.equal(init.json.countsReport.due, true);
+  assert.equal(init.json.countsReport.turns.count, 2);
+  assert.equal(init.json.countsReport.turns.unverified, undefined);
+  const turnIds = () => JSON.parse(fs.readFileSync(init.json.counts, 'utf8')).sessions[0].turns.ids;
+  const established = turnIds();
+  assert.equal(established.length, 2);
+
+  // A third prompt arrives, then the private conversation database is unavailable.
+  const third = { step_index: 4, created_at: root.at(4) };
+  const record = `${JSON.stringify({ ...third, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>\nRequest 4.\n</USER_REQUEST>' })}\n`;
+  for (const file of [root.primaryLog, root.fullLog]) fs.appendFileSync(file, record);
+  fs.renameSync(root.dbFile, `${root.dbFile}.hidden`);
+
+  const lost = run(['observe', '--root', chainRoot, ...id]);
+  assert.equal(lost.status, 3, lost.stderr);
+  assert.equal(lost.json.countsReport.due, true);
+  assert.deepEqual(lost.json.countsReport.reasons, ['turns 2 of 2']);
+  assert.equal(lost.json.countsReport.turns.count, 2);
+  assert.equal(lost.json.countsReport.turns.verified, false);
+  assert.match(lost.json.countsReport.turns.unverified, /conversation metadata database .* is unavailable/);
+  assert.deepEqual(turnIds(), established);
+
+  const established2of2 = /2\/2 established turns \(turn observation is unverified: .*unavailable/;
+  const pre = run(
+    ['hook', '--engine', 'antigravity'],
+    JSON.stringify({ ...root.event, hookEventName: 'PreInvocation', invocationNum: 0, initialNumSteps: 6 }),
+  );
+  assert.equal(pre.status, 0, pre.stderr);
+  const reminder = pre.json.injectSteps[0].systemMessage.systemMessage;
+  assert.match(reminder, established2of2);
+  assert.match(reminder, /Succession is due from established counts\./);
+
+  const stopInput = JSON.stringify({
+    ...root.event,
+    hookEventName: 'Stop',
+    continuationActive: false,
+    executionNum: 0,
+    fullyIdle: true,
+  });
+  const stop = run(['hook', '--engine', 'antigravity'], stopInput);
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal(stop.json.decision, 'continue');
+  assert.match(stop.json.reason, established2of2);
+  assert.match(stop.json.reason, /Succession is due from established counts\./);
+  const replay = run(['hook', '--engine', 'antigravity'], stopInput);
+  assert.equal(replay.status, 0, replay.stderr);
+  assert.deepEqual(replay.json, {});
+  assert.deepEqual(turnIds(), established);
+});
+
+test('antigravity with an unverified producer still refuses failed identity, invalid source and wrong roots, and keeps unregistered roots quiet', () => {
+  const options = (f) => ({ host: f.host, skill: '/skill/SKILL.md' });
+  const start = (f, root) =>
+    initialize({
+      caller: { engine: 'antigravity', session: root.sessionId, log: root.primaryLog },
+      workspace: f.workspace,
+      task: 'Unverified refusal',
+      host: f.host,
+    });
+
+  // An unregistered root stays quiet.
+  const quiet = fixture();
+  const unregistered = antigravityRoot(quiet, { version: '9.9.9' });
+  for (const hookEventName of ['SessionStart', 'PreInvocation', 'Stop'])
+    assert.deepEqual(
+      hook(
+        'antigravity',
+        {
+          ...unregistered.event,
+          hookEventName,
+          invocationNum: 0,
+          initialNumSteps: 4,
+          executionNum: 0,
+          continuationActive: false,
+          fullyIdle: true,
+        },
+        options(quiet),
+      ),
+      {},
+    );
+
+  // A native child conversation and a missing registry row are not roots.
+  for (const row of [(id) => [id, crypto.randomUUID(), 1], () => [crypto.randomUUID(), '', 0]]) {
+    const f = fixture();
+    const root = antigravityRoot(f, { version: '9.9.9' });
+    fs.unlinkSync(path.join(root.appData, 'conversation_summaries.db'));
+    writeAntigravityRegistry(root.appData, [row(root.sessionId)]);
+    assert.throws(
+      () => currentSession({ engine: 'antigravity', session: root.sessionId, log: root.primaryLog, host: f.host }),
+      /cannot establish/,
+    );
+    assert.throws(() => start(f, root), /sub-agent|cannot corroborate root identity/);
+    assert.equal(lookup('antigravity', root.sessionId, f.host), null);
+  }
+
+  // A partial transcript record is invalid source evidence.
+  const partial = fixture();
+  const cut = antigravityRoot(partial, { version: '9.9.9' });
+  fs.appendFileSync(cut.primaryLog, '{"step_index": 4, "source": "USER_EXPLICIT"');
+  assert.throws(() => start(partial, cut), /unterminated final fragment/);
+  assert.equal(lookup('antigravity', cut.sessionId, partial.host), null);
+
+  // A registered root's hook with another conversation's transcript reports the blocker.
+  const f = fixture();
+  const root = antigravityRoot(f, { version: '9.9.9' });
+  const other = antigravityRoot(f, { version: '9.9.9' });
+  const chain = start(f, root);
+  const pre = hook(
+    'antigravity',
+    {
+      ...root.event,
+      transcriptPath: other.fullLog,
+      hookEventName: 'PreInvocation',
+      invocationNum: 0,
+      initialNumSteps: 4,
+    },
+    options(f),
+  );
+  assert.match(
+    pre.injectSteps[0].systemMessage.systemMessage,
+    /Succession observation is unverified: hook transcript differs .* report the blocker/,
+  );
+  assert.equal(report(readChain(chain.root)).countsReport.turns.count, 0);
+});
+
+test('antigravity decodeHookEvent enforces identifier, root-before-event, and Stop fullyIdle guards', () => {
+  const rootId = 'root-conv';
+  const childId = 'child-conv';
+  const unsupportedEvent = 'UnknownEvent';
+  const transcriptPath = '/tmp/antigravity/transcript_full.jsonl';
+
+  assert.equal(
+    decodeHookEvent('antigravity', {
+      conversationId: childId,
+      rootConversationId: rootId,
+      hookEventName: 'SessionStart',
+      transcriptPath,
+    }),
+    null,
+  );
+
+  assert.equal(
+    decodeHookEvent('antigravity', {
+      conversationId: childId,
+      rootConversationId: rootId,
+      hookEventName: unsupportedEvent,
+      transcriptPath,
+    }),
+    null,
+  );
+
+  assert.throws(
+    () =>
+      decodeHookEvent('antigravity', {
+        conversationId: rootId,
+        rootConversationId: rootId,
+        hookEventName: unsupportedEvent,
+        transcriptPath,
+      }),
+    /unsupported hook event UnknownEvent$/,
+  );
+
+  for (const invalidInput of [
+    { rootConversationId: rootId, hookEventName: 'SessionStart' },
+    { conversationId: '   ', rootConversationId: rootId, hookEventName: 'SessionStart' },
+    null,
+    [],
+  ]) {
+    assert.throws(() => decodeHookEvent('antigravity', invalidInput), /Antigravity hook input needs conversationId/);
+  }
+
+  const stopBase = {
+    conversationId: rootId,
+    rootConversationId: rootId,
+    hookEventName: 'Stop',
+    transcriptPath,
+    executionNum: 0,
+    continuationActive: false,
+  };
+  assert.equal(decodeHookEvent('antigravity', { ...stopBase, fullyIdle: false }), null);
+
+  const normalizedStop = decodeHookEvent('antigravity', { ...stopBase, fullyIdle: true });
+  assert.equal(normalizedStop?.name, 'Stop');
+  assert.equal(normalizedStop?.session, rootId);
+  assert.equal(normalizedStop?.transcript, transcriptPath);
+  assert.equal(normalizedStop?.persistent, true);
+  assert.deepEqual(normalizedStop?.output('handoff due', true), {
+    decision: 'continue',
+    reason: 'handoff due',
+  });
+  assert.deepEqual(normalizedStop?.output('handoff due', false), {});
 });

@@ -12,8 +12,9 @@ authorizes future replacements within the task's existing scope, until the
 task finishes or the operator disables succession. It grants no new authority
 over the work, approvals, other workers or external communication.
 
-This skill needs no plan or workflow binding. It supports root Claude Code and
-Codex sessions with readable session logs and Orca launches. A dispatched
+This skill needs no plan or workflow binding. It supports root Claude Code,
+Codex and supported Antigravity CLI sessions with readable session logs and Orca
+launches; see [mechanics](references/mechanics.md) for verified runtime limits. A dispatched
 worker reports the need for replacement to its coordinator through its live
 preamble; it does not replace itself, acquire the Run or reset its assignment.
 Native subagent logs and runtimes without observable session identity are not
