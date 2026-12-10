@@ -16,6 +16,30 @@ const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'peer payload é-')));
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
+test('the payload generator emits the native Antigravity lifecycle hooks at the plugin root', () => {
+  const source = path.join(scratch, 'antigravity-hooks');
+  for (const part of PAYLOAD_PARTS) fs.cpSync(path.join(root, part), path.join(source, part), { recursive: true });
+  generatePluginPayload(source);
+
+  const hookFile = path.join(source, PAYLOAD_DIRECTORY, 'hooks.json');
+  const groups = Object.values(JSON.parse(fs.readFileSync(hookFile, 'utf8')));
+  const expectedEvents = ['PreInvocation', 'SessionStart', 'Stop'];
+  assert.deepEqual(
+    groups.map((group) =>
+      Object.keys(group)
+        .filter((key) => key !== 'enabled')
+        .sort(),
+    ),
+    [expectedEvents],
+  );
+  for (const event of expectedEvents) {
+    const handlers = groups[0][event];
+    assert.equal(handlers.length, 1);
+    assert.equal(handlers[0].type, 'command');
+    assert.match(handlers[0].command, /tools\/successor\.mjs["']? hook --engine antigravity$/);
+  }
+});
+
 test('the complete gate rejects a payload that differs from its authoring sources', async (t) => {
   const payloadModule = await import('../lib/plugin-payload.mjs');
   assert.equal(typeof payloadModule.checkPluginPayload, 'function', 'the payload generator needs a read-only check');

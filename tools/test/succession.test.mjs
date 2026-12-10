@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import Module, { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -13,6 +14,7 @@ import {
   assessSuccession,
   emptyCounts,
   environmentSession,
+  establishLog,
   locateLog,
   mergeObservation,
   observationFor,
@@ -28,6 +30,654 @@ const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'aw
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
 const lines = (records) => `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
+
+import { sourceMessages } from '../lib/successor-instructions.mjs';
+import { writeAntigravityRegistry, writeAntigravitySteeringMetadata } from '../test-support/antigravity-fixture.mjs';
+
+test('an Antigravity root turn is counted once across repeated model and tool steps', () => {
+  const session = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(scratch, 'antigravity-cli');
+  const directory = path.join(appData, 'brain', session, '.system_generated', 'logs');
+  fs.mkdirSync(directory, { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const transcript = lines(
+    [
+      ['USER_EXPLICIT', 'USER_INPUT'],
+      ['SYSTEM_SDK', 'SYSTEM_MESSAGE'],
+      ['SYSTEM_SDK', 'SYSTEM_MESSAGE'],
+      ['MODEL', 'PLANNER_RESPONSE'],
+      ['MODEL', 'GENERIC'],
+      ['MODEL', 'PLANNER_RESPONSE'],
+      ['MODEL', 'GENERIC'],
+      ['MODEL', 'PLANNER_RESPONSE'],
+      ['SYSTEM', 'SYSTEM_MESSAGE'],
+      ['MODEL', 'PLANNER_RESPONSE'],
+    ].map(([source, type], step_index) => ({
+      step_index,
+      source,
+      type,
+      status: 'DONE',
+      created_at: `2026-12-07T03:06:${String(step_index + 1).padStart(2, '0')}Z`,
+    })),
+  );
+  writeAntigravitySteeringMetadata(appData, session, [{ step_index: 0, created_at: '2026-12-07T03:06:01Z' }]);
+  const file = path.join(directory, 'transcript.jsonl');
+  fs.writeFileSync(file, transcript);
+
+  const observation = readSessionLog('antigravity', transcript, file);
+  assert.deepEqual(establishLog('antigravity', file, observation, session), { ok: true, reason: null });
+  assert.equal(observation.turns.length, 1);
+});
+
+test('Antigravity locateLog finds the root transcript and excludes a native child conversation', () => {
+  const rootId = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const childId = '69476cc7-d800-47a4-bfa2-f443b9d66326';
+  const marker = 'aw-coordinator-session-antigravity-locate-0001';
+  const home = path.join(scratch, 'antigravity-locate');
+  const appData = path.join(home, '.gemini', 'antigravity-cli');
+  const rootLog = path.join(appData, 'brain', rootId, '.system_generated', 'logs', 'transcript.jsonl');
+  const childLog = path.join(appData, 'brain', childId, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(rootLog), { recursive: true });
+  fs.mkdirSync(path.dirname(childLog), { recursive: true });
+  writeAntigravityRegistry(appData, [
+    [rootId, '', 0],
+    [childId, rootId, 1],
+  ]);
+  const transcript = lines([
+    {
+      step_index: 0,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:06:01Z',
+    },
+    { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', text: marker },
+  ]);
+  writeAntigravitySteeringMetadata(appData, rootId, [{ step_index: 0, created_at: '2026-12-07T03:06:01Z' }]);
+  fs.writeFileSync(rootLog, transcript);
+  fs.writeFileSync(childLog, transcript);
+
+  const bySession = locateLog({ engine: 'antigravity', home, env: {}, session: rootId });
+  assert.deepEqual([bySession.log, bySession.session, bySession.basis], [rootLog, rootId, 'given session']);
+  assert.throws(
+    () => locateLog({ engine: 'antigravity', home, env: {}, session: childId }),
+    /no log is established for session .*excluded: .*parent conversation or nonzero nesting depth/,
+  );
+  const byMarker = locateLog({ engine: 'antigravity', home, env: {}, marker });
+  assert.deepEqual([byMarker.log, byMarker.session, byMarker.basis], [rootLog, rootId, 'marker']);
+  assert.equal(byMarker.excluded.length, 1);
+  assert.equal(byMarker.excluded[0].log, childLog);
+
+  fs.unlinkSync(rootLog);
+  assert.throws(
+    () => locateLog({ engine: 'antigravity', home, env: {}, marker }),
+    /no root session log modified in the window contains the marker; excluded: .*parent conversation or nonzero nesting depth/,
+  );
+});
+
+test('Antigravity counts a completed checkpoint once across replay', () => {
+  const session = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(scratch, 'antigravity-checkpoint');
+  const file = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const checkpoint = {
+    step_index: 50,
+    type: 'CHECKPOINT',
+    source: 'SYSTEM',
+    status: 'DONE',
+    created_at: '2026-12-07T03:13:08Z',
+  };
+  const transcript = lines([
+    { step_index: 47, type: 'CHECKPOINT', source: 'SYSTEM', status: 'RUNNING' },
+    {
+      step_index: 48,
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n/compact\n</USER_REQUEST>',
+    },
+    { step_index: 49, type: 'SYSTEM_MESSAGE', source: 'SYSTEM_SDK', status: 'DONE' },
+    checkpoint,
+    checkpoint,
+    { step_index: 51, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE' },
+  ]);
+  fs.writeFileSync(file, transcript);
+
+  const observation = readSessionLog('antigravity', transcript, file);
+  assert.deepEqual(
+    observation.compactions.map(({ at }) => at),
+    [checkpoint.created_at],
+  );
+});
+
+test('Antigravity does not count the explicit compact request as another root turn', () => {
+  const session = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(scratch, 'antigravity-compact-input');
+  const file = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const prompt = { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE' };
+  const transcript = lines([
+    {
+      ...prompt,
+      step_index: 0,
+      created_at: '2026-12-07T03:10:00Z',
+      content: '<USER_REQUEST>\nOriginal task\n</USER_REQUEST>',
+    },
+    {
+      ...prompt,
+      step_index: 1,
+      created_at: '2026-12-07T03:11:00Z',
+      content: '<USER_REQUEST>\n/compact\n</USER_REQUEST>',
+    },
+    { step_index: 2, type: 'CHECKPOINT', source: 'SYSTEM', status: 'DONE' },
+    {
+      ...prompt,
+      step_index: 3,
+      created_at: '2026-12-07T03:12:00Z',
+      content: '<USER_REQUEST>\nContinue the original task\n</USER_REQUEST>',
+    },
+  ]);
+  writeAntigravitySteeringMetadata(appData, session, [
+    { step_index: 0, created_at: '2026-12-07T03:10:00Z' },
+    { step_index: 3, created_at: '2026-12-07T03:12:00Z' },
+  ]);
+  fs.writeFileSync(file, transcript);
+
+  const observation = readSessionLog('antigravity', transcript, file);
+  assert.deepEqual(
+    observation.turns.map(({ id }) => id),
+    ['step-0', 'step-3'],
+  );
+});
+
+test('Antigravity counts the fresh input after native mid-turn steering', () => {
+  const session = 'b3002af0-19e1-4d0f-8dc7-059bf8a8d09b';
+  const appData = path.join(scratch, 'antigravity-steering');
+  const file = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const inputs = [
+    [0, new Date(2026, 11, 6, 20, 21, 14), 'Start the task.'],
+    [5, new Date(2026, 11, 6, 20, 21, 18), 'Steer this same turn.'],
+    [15, new Date(2026, 11, 6, 20, 23, 42), 'Start the next turn.'],
+  ];
+  const transcript = lines(
+    inputs.map(([step_index, time, text]) => ({
+      step_index,
+      created_at: time.toISOString(),
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+    })),
+  );
+  fs.writeFileSync(file, transcript);
+  const { logFile: versionLog } = writeAntigravitySteeringMetadata(
+    appData,
+    session,
+    inputs.map(([step_index, time]) => ({
+      step_index,
+      created_at: time.toISOString(),
+      steering: step_index === 5,
+    })),
+  );
+
+  const observation = readSessionLog('antigravity', transcript, file);
+  assert.deepEqual(
+    observation.turns.map(({ id }) => id),
+    ['step-0', 'step-15'],
+  );
+
+  const prior = emptyCounts();
+  const counts = mergeObservation(prior, { engine: 'antigravity', log: file, observation });
+  const before = structuredClone(counts);
+  const verifiedLog = fs.readFileSync(versionLog, 'utf8');
+  fs.writeFileSync(versionLog, verifiedLog.replace('1.5.25', '0.0.0-unverified'));
+  const unverified = observationFor('antigravity', file, transcript, counts);
+  assert.match(unverified.turnsUnverified, /unverified.*version/i);
+  const merged = mergeObservation(counts, { engine: 'antigravity', log: file, observation: unverified });
+  assert.deepEqual(merged.sessions[0].turns, before.sessions[0].turns);
+  assert.match(merged.sessions[0].turnsUnverified, /unverified.*version/i);
+  assert.deepEqual(counts, before);
+});
+
+for (const version of ['1.5.25', '1.5.26']) {
+  test(`Antigravity classifies native mid-turn steering from verified producer ${version}`, () => {
+    const session = '7f3c2a10-5b4e-4c8d-9e21-0a6b3c4d5e6f';
+    const appData = path.join(scratch, `antigravity-steering-${version}`);
+    const file = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeAntigravityRegistry(appData, [[session, '', 0]]);
+    const inputs = [
+      [0, new Date(2026, 11, 8, 11, 15, 32), 'Run the slow command.'],
+      [3, new Date(2026, 11, 8, 11, 15, 40), 'Correct the running task.'],
+      [7, new Date(2026, 11, 8, 11, 16, 9), 'Start a fresh turn.'],
+    ];
+    const transcript = lines(
+      inputs.map(([step_index, time, text]) => ({
+        step_index,
+        created_at: time.toISOString(),
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>`,
+      })),
+    );
+    fs.writeFileSync(file, transcript);
+    writeAntigravitySteeringMetadata(
+      appData,
+      session,
+      inputs.map(([step_index, time]) => ({ step_index, created_at: time.toISOString(), steering: step_index === 3 })),
+      { version },
+    );
+
+    const observation = observationFor('antigravity', file, transcript, emptyCounts());
+    assert.deepEqual(
+      observation.turns.map(({ id }) => id),
+      ['step-0', 'step-7'],
+    );
+  });
+}
+
+const metadataCases = [
+  { label: 'missing step', sql: 'DELETE FROM steps WHERE idx = 5', error: /unverified.*step 5/i },
+  {
+    label: 'mismatched step timestamp',
+    sql: 'UPDATE steps SET metadata = (SELECT metadata FROM steps WHERE idx = 0) WHERE idx = 5',
+    error: /unverified.*timestamp/i,
+  },
+  { label: 'field 33 with an invalid wire type', suffix: [0x8a, 0x02, 1, 1], error: /unverified.*metadata/i },
+  {
+    label: 'repeated field 33 with conflicting values',
+    suffix: [0x88, 0x02, 1, 0x88, 0x02, 0],
+    error: /unverified.*metadata/i,
+  },
+  { label: 'protobuf field number zero', suffix: [0, 0], error: /unverified.*metadata/i },
+  {
+    label: 'a protobuf tag wider than 32 bits',
+    suffix: [0xa0, 0x80, 0x80, 0x80, 0x10, 0],
+    error: /unverified.*metadata/i,
+  },
+  {
+    label: 'a protobuf varint wider than 64 bits',
+    suffix: [0x20, ...Array(9).fill(0x80), 2],
+    error: /unverified.*metadata/i,
+  },
+  {
+    label: 'conflicting seconds inside one metadata timestamp',
+    // Repeat the fixture's timestamp message and append another seconds field to it.
+    suffix: (metadata) => [10, metadata[1] + 2, ...metadata.subarray(2, 2 + metadata[1]), 8, 0],
+    error: /unverified.*metadata/i,
+  },
+  { label: 'missing producer log', producer: (file) => fs.unlinkSync(file), error: /unverified.*producer/i },
+  {
+    label: 'a version string outside the producer diagnostic',
+    producer: (file) => {
+      const log = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(
+        file,
+        log.replace('server.go:3069] Language server version:', 'tool.go:123] Echoed: Language server version:'),
+      );
+    },
+    error: /unverified.*version/i,
+  },
+];
+
+for (const [caseIndex, { label, sql, suffix, producer, error }] of metadataCases.entries()) {
+  test(`Antigravity preserves counts and retains JSONL text with ${label}`, () => {
+    const engine = 'antigravity';
+    const session = 'b3002af0-19e1-4d0f-8dc7-059bf8a8d09b';
+    const appData = path.join(scratch, `antigravity-metadata-${caseIndex}`);
+    const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+    const input = { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE' };
+    const original = {
+      ...input,
+      step_index: 0,
+      created_at: '2026-12-07T03:10:00Z',
+      content: '<USER_REQUEST>\nStart the task.\n</USER_REQUEST>',
+    };
+    const correction = {
+      ...input,
+      step_index: 5,
+      created_at: '2026-12-07T03:10:04Z',
+      content: '<USER_REQUEST>\nCorrect the task.\n</USER_REQUEST>',
+    };
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    writeAntigravityRegistry(appData, [[session, '', 0]]);
+    const { dbFile, logFile } = writeAntigravitySteeringMetadata(appData, session, [original, correction]);
+    const empty = emptyCounts();
+    const observation = observationFor(engine, log, lines([original]), empty);
+    const counts = mergeObservation(empty, { engine, log, observation });
+    const before = structuredClone(counts);
+
+    if (producer) producer(logFile);
+    else {
+      const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+      const db = new DatabaseSync(dbFile);
+      try {
+        if (sql) db.exec(sql);
+        else {
+          const { metadata } = db.prepare('SELECT metadata FROM steps WHERE idx = 5').get();
+          const appended = typeof suffix === 'function' ? suffix(metadata) : suffix;
+          db.prepare('UPDATE steps SET metadata = ? WHERE idx = 5').run(Uint8Array.from([...metadata, ...appended]));
+        }
+      } finally {
+        db.close();
+      }
+    }
+    const transcript = lines([original, correction]);
+    fs.writeFileSync(log, transcript);
+    const unverified = observationFor(engine, log, transcript, counts);
+    assert.match(unverified.turnsUnverified, error);
+    const merged = mergeObservation(counts, { engine, log, observation: unverified });
+    assert.deepEqual(merged.sessions[0].turns, before.sessions[0].turns);
+    assert.match(merged.sessions[0].turnsUnverified, error);
+    assert.deepEqual(counts, before);
+    const captured = sourceMessages({ engine, session, log }, Buffer.from(transcript), 1);
+    assert.deepEqual(
+      captured.entries.map(({ texts }) => texts),
+      [['Start the task.'], ['Correct the task.']],
+    );
+  });
+}
+
+test('Antigravity refuses when two distinct input steps would reuse one producer send, preserving counts and JSONL text', () => {
+  const engine = 'antigravity';
+  const session = 'c4002af0-19e1-4d0f-8dc7-059bf8a8d09c';
+  const appData = path.join(scratch, 'antigravity-shared-producer-send');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  const input = { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE' };
+  const original = {
+    ...input,
+    step_index: 0,
+    created_at: '2026-12-07T03:10:00Z',
+    content: '<USER_REQUEST>\nStart the task.\n</USER_REQUEST>',
+  };
+  const firstSameSecond = {
+    ...input,
+    step_index: 5,
+    created_at: '2026-12-07T03:10:04.100Z',
+    content: '<USER_REQUEST>\nFirst correction.\n</USER_REQUEST>',
+  };
+  const secondSameSecond = {
+    ...input,
+    step_index: 6,
+    created_at: '2026-12-07T03:10:04.800Z',
+    content: '<USER_REQUEST>\nSecond correction.\n</USER_REQUEST>',
+  };
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const { logFile } = writeAntigravitySteeringMetadata(appData, session, [original, firstSameSecond, secondSameSecond]);
+  // Keep only one producer send line for the shared 03:10:04 second so both
+  // distinct steps (5 and 6) would otherwise reuse the sole send event.
+  const logLines = fs.readFileSync(logFile, 'utf8').split('\n');
+  let dropped = false;
+  const trimmed = logLines.filter((line) => {
+    if (!dropped && line.includes('Sending user message to conversation') && line.includes(':10:04.')) {
+      dropped = true;
+      return false;
+    }
+    return true;
+  });
+  assert.equal(dropped, true);
+  fs.writeFileSync(logFile, trimmed.join('\n'));
+
+  const empty = emptyCounts();
+  const initialObservation = observationFor(engine, log, lines([original]), empty);
+  const counts = mergeObservation(empty, { engine, log, observation: initialObservation });
+  const before = structuredClone(counts);
+  // Replaying the same step in one transcript remains valid and idempotent.
+  const replayed = observationFor(engine, log, lines([original, original]), counts);
+  assert.equal(replayed.turns.length, 1);
+
+  const transcript = lines([original, firstSameSecond, secondSameSecond]);
+  fs.writeFileSync(log, transcript);
+  const unverified = observationFor(engine, log, transcript, counts);
+  assert.match(unverified.turnsUnverified, /unverified: distinct steps 5 and 6 match the same CLI log producer send/);
+  const merged = mergeObservation(counts, { engine, log, observation: unverified });
+  assert.deepEqual(merged.sessions[0].turns, before.sessions[0].turns);
+  assert.match(
+    merged.sessions[0].turnsUnverified,
+    /unverified: distinct steps 5 and 6 match the same CLI log producer send/,
+  );
+  assert.deepEqual(counts, before);
+  const captured = sourceMessages({ engine, session, log }, Buffer.from(transcript), 1);
+  assert.deepEqual(
+    captured.entries.map(({ texts }) => texts),
+    [['Start the task.'], ['First correction.'], ['Second correction.']],
+  );
+});
+
+test('Antigravity scans producer logs in chunks and retains cross-file send ambiguity', (t) => {
+  const engine = 'antigravity';
+  const session = 'b3002af0-19e1-4d0f-8dc7-059bf8a8d09b';
+  const appData = path.join(scratch, 'antigravity-producer-chunks');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  const input = {
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    status: 'DONE',
+    step_index: 0,
+    created_at: '2026-12-07T03:10:00Z',
+  };
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const { logFile } = writeAntigravitySteeringMetadata(appData, session, [input]);
+  const [version, send] = fs.readFileSync(logFile, 'utf8').split('\n');
+  // The send follows many terminated lines and is itself the final fragment.
+  fs.writeFileSync(logFile, `${version}\r\n${'unrelated log entry with Unicode café\r\n'.repeat(32768)}${send}`);
+  const competingLog = logFile.replace('_000000.log', '_000001.log');
+  const producerLogs = new Set([logFile, competingLog]);
+  const wholeFileReads = [];
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...options) => {
+    if (producerLogs.has(file)) wholeFileReads.push(file);
+    return read(file, ...options);
+  });
+
+  const transcript = lines([input]);
+  const empty = emptyCounts();
+  const observation = observationFor(engine, log, transcript, empty);
+  assert.deepEqual(
+    observation.turns.map(({ id }) => id),
+    ['step-0'],
+  );
+  const counts = mergeObservation(empty, { engine, log, observation });
+  const before = structuredClone(counts);
+
+  fs.writeFileSync(competingLog, `${version.replace('1.5.25', '1.5.26')}\n${send}\n`);
+  const unverified = observationFor(engine, log, transcript, counts);
+  assert.match(unverified.turnsUnverified, /unverified: expected 1 .* found 2/);
+  const merged = mergeObservation(counts, { engine, log, observation: unverified });
+  assert.deepEqual(merged.sessions[0].turns, before.sessions[0].turns);
+  assert.match(merged.sessions[0].turnsUnverified, /unverified: expected 1 .* found 2/);
+  assert.deepEqual(counts, before);
+  assert.deepEqual(wholeFileReads, []);
+});
+
+test('Antigravity refuses new counts when the root conversation registry becomes unavailable', () => {
+  const session = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(scratch, 'antigravity-registry-loss');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const engine = 'antigravity';
+  const step = { source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE' };
+  const first = lines([{ ...step, step_index: 0, created_at: '2026-12-07T03:10:00Z' }]);
+  writeAntigravitySteeringMetadata(appData, session, [
+    { step_index: 0, created_at: '2026-12-07T03:10:00Z' },
+    { step_index: 1, created_at: '2026-12-07T03:10:10Z' },
+  ]);
+  fs.writeFileSync(log, first);
+  const before = emptyCounts();
+  const counts = mergeObservation(before, { engine, log, observation: observationFor(engine, log, first, before) });
+  fs.unlinkSync(path.join(appData, 'conversation_summaries.db'));
+  const next = first + lines([{ ...step, step_index: 1, created_at: '2026-12-07T03:10:10Z' }]);
+  fs.writeFileSync(log, next);
+
+  assert.throws(() => observationFor(engine, log, next, counts), /conversation registry .* unavailable/);
+});
+
+test('Antigravity root identity distinguishes missing built-in node:sqlite from an unreadable conversation registry', () => {
+  const session = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = path.join(scratch, 'antigravity-sqlite-prerequisite');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const engine = 'antigravity';
+  const transcript = lines([
+    { source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', step_index: 0, created_at: '2026-12-07T03:10:00Z' },
+  ]);
+  fs.writeFileSync(log, transcript);
+
+  const load = Module._load;
+  Module._load = function blockSqlite(request, ...rest) {
+    if (request === 'node:sqlite') {
+      throw Object.assign(new Error('No such built-in module: node:sqlite'), { code: 'ERR_UNKNOWN_BUILTIN_MODULE' });
+    }
+    return load.call(this, request, ...rest);
+  };
+  let missingModule;
+  try {
+    missingModule = readSessionLog(engine, transcript, log);
+    assert.throws(() => observationFor(engine, log, transcript, emptyCounts()), /cannot corroborate root identity/);
+  } finally {
+    Module._load = load;
+  }
+  assert.equal(missingModule.identity, 'missing');
+  assert.match(missingModule.reason, /built-in node:sqlite is unavailable/);
+  assert.match(missingModule.reason, /Node\.js 22\.13 or later/);
+  assert.ok(missingModule.reason.includes(process.execPath), 'the refusal names the node executable to check');
+  assert.doesNotMatch(missingModule.reason, /unable to read conversation registry/);
+
+  fs.writeFileSync(path.join(appData, 'conversation_summaries.db'), 'not a SQLite database');
+  const unreadable = readSessionLog(engine, transcript, log);
+  assert.equal(unreadable.identity, 'missing');
+  assert.match(unreadable.reason, /unable to read conversation registry/);
+  assert.doesNotMatch(unreadable.reason, /Node\.js 22\.13|built-in node:sqlite is unavailable/);
+});
+
+test('Antigravity reports local-zone mismatch as a possible cause when a producer-log wall time differs from the observer zone', () => {
+  const engine = 'antigravity';
+  const session = '8d4e1f20-6c5b-4a9e-8f31-1b7c4d5e6f70';
+  const appData = path.join(scratch, 'antigravity-local-zone-mismatch');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const step = { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE' };
+  const first = {
+    ...step,
+    step_index: 0,
+    created_at: '2026-12-07T03:10:00Z',
+    content: '<USER_REQUEST>\nStart task.\n</USER_REQUEST>',
+  };
+  const second = {
+    ...step,
+    step_index: 5,
+    created_at: '2026-12-07T03:15:00Z',
+    content: '<USER_REQUEST>\nFollow up.\n</USER_REQUEST>',
+  };
+  const { logFile } = writeAntigravitySteeringMetadata(appData, session, [first, second]);
+  const initialTranscript = lines([first]);
+  fs.writeFileSync(log, initialTranscript);
+  const empty = emptyCounts();
+  const counts = mergeObservation(empty, {
+    engine,
+    log,
+    observation: observationFor(engine, log, initialTranscript, empty),
+  });
+  const established = structuredClone(counts.sessions[0].turns);
+  assert.deepEqual(established, { count: 1, ids: ['step-0'] });
+
+  // Shift the second send's zoneless wall time by one hour so it fails to match
+  // in the observer's current local zone regardless of the host's configured TZ.
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const secondLocal = new Date(second.created_at);
+  const shifted = new Date(Date.parse(second.created_at) + 3600_000);
+  const originalStamp = `I${pad2(secondLocal.getMonth() + 1)}${pad2(secondLocal.getDate())} ${pad2(secondLocal.getHours())}:${pad2(secondLocal.getMinutes())}:${pad2(secondLocal.getSeconds())}.`;
+  const shiftedStamp = `I${pad2(shifted.getMonth() + 1)}${pad2(shifted.getDate())} ${pad2(shifted.getHours())}:${pad2(shifted.getMinutes())}:${pad2(shifted.getSeconds())}.`;
+  const rawLog = fs.readFileSync(logFile, 'utf8');
+  assert.ok(rawLog.includes(originalStamp), 'fixture log contains the second send timestamp');
+  fs.writeFileSync(logFile, rawLog.replace(originalStamp, shiftedStamp));
+
+  const transcript = lines([first, second]);
+  fs.writeFileSync(log, transcript);
+  const unverified = observationFor(engine, log, transcript, counts);
+  assert.match(unverified.turnsUnverified, /expected 1 CLI log producer send matching step 5, found 0/);
+  assert.match(unverified.turnsUnverified, /local (?:time)?zone/i);
+  assert.match(unverified.turnsUnverified, /DST|daylight[- ]saving/i);
+  assert.match(unverified.turnsUnverified, /possible cause/i);
+  const merged = mergeObservation(counts, { engine, log, observation: unverified });
+  assert.deepEqual(merged.sessions[0].turns, established);
+  assert.equal(merged.sessions[0].turnsUnverified, unverified.turnsUnverified);
+});
+
+test('Antigravity keeps an established due turn count across lost steering verification without adding unverified turns', () => {
+  const engine = 'antigravity';
+  const session = '6f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f';
+  const appData = path.join(scratch, 'antigravity-threshold-outage');
+  const log = path.join(appData, 'brain', session, '.system_generated', 'logs', 'transcript.jsonl');
+  const input = (step_index) => ({
+    type: 'USER_INPUT',
+    source: 'USER_EXPLICIT',
+    status: 'DONE',
+    step_index,
+    created_at: new Date(Date.parse('2026-12-07T03:20:00Z') + step_index * 10_000).toISOString(),
+    content: `<USER_REQUEST>\nRequest ${step_index}.\n</USER_REQUEST>`,
+  });
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  writeAntigravityRegistry(appData, [[session, '', 0]]);
+  const { dbFile } = writeAntigravitySteeringMetadata(appData, session, [input(0), input(2), input(4)]);
+  const verifiedTranscript = lines([input(0), input(2)]);
+  fs.writeFileSync(log, verifiedTranscript);
+  const empty = emptyCounts();
+  const counts = mergeObservation(empty, {
+    engine,
+    log,
+    observation: observationFor(engine, log, verifiedTranscript, empty),
+  });
+  const verifiedTurns = structuredClone(counts.sessions[0].turns);
+  assert.equal(verifiedTurns.count, 2);
+  const thresholds = { 'compaction-threshold': 3, 'turn-threshold': 2 };
+  assert.deepEqual(assessSuccession(counts, thresholds).reasons, ['turns 2 of 2']);
+
+  // A third input arrives while the private conversation database is unavailable.
+  const transcript = lines([input(0), input(2), input(4)]);
+  fs.writeFileSync(log, transcript);
+  fs.unlinkSync(dbFile);
+  const unverified = observationFor(engine, log, transcript, counts);
+  assert.match(unverified.turnsUnverified, /conversation metadata database .* is unavailable/);
+  const merged = mergeObservation(counts, { engine, log, observation: unverified });
+  assert.deepEqual(merged.sessions[0].turns, verifiedTurns);
+
+  const assessment = assessSuccession(merged, thresholds);
+  assert.equal(assessment.due, true);
+  assert.deepEqual(assessment.reasons, ['turns 2 of 2']);
+  assert.equal(assessment.turns.count, 2);
+  assert.equal(assessment.turns.verified, false);
+  assert.match(assessment.turns.unverified, /unavailable/);
+
+  // The CLI reports the same established due result with exit 3 and persists no new turn.
+  const countsFile = path.join(appData, 'counts.json');
+  writeCounts(countsFile, counts);
+  const cliThresholds = ['--compaction-threshold', '3', '--turn-threshold', '2'];
+  for (const args of [
+    ['observe', '--engine', engine, '--log', log, '--counts', countsFile, ...cliThresholds],
+    ['show', '--counts', countsFile, ...cliThresholds],
+  ]) {
+    const result = run(args);
+    assert.equal(result.status, 3, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.due, true);
+    assert.deepEqual(report.reasons, ['turns 2 of 2']);
+    assert.equal(report.turns.count, 2);
+    assert.equal(report.turns.verified, false);
+    assert.match(report.turns.unverified, /unavailable/);
+    assert.deepEqual(readCounts(countsFile).sessions[0].turns, verifiedTurns);
+  }
+});
 
 test('a Claude compaction boundary is not evidence of the session beginning', () => {
   const records = [

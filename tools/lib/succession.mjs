@@ -1,7 +1,7 @@
 // Coordinator succession counts: observed turns and completed compactions of
 // one coordinator session, read from the engine's own session log and kept in
-// a counts file in the run records. Neither engine gives a model a lifetime
-// counter, so the counts come only from recorded session events.
+// a counts file in the run records. None of the three engines gives a model a
+// lifetime counter, so the counts come only from recorded session events.
 //
 // Claude Code writes one JSON object per line to
 // <config>/projects/<project key>/<session id>.jsonl: a prompt that starts a
@@ -13,28 +13,47 @@
 // starts with an `event_msg` of type `task_started` carrying its `turn_id`
 // (input that steers a running turn starts none), and a completed compaction
 // is a top-level `compacted` record.
+// Antigravity CLI writes
+// <appData>/brain/<conversation id>/.system_generated/logs/transcript.jsonl:
+// root identity is corroborated against <appData>/conversation_summaries.db,
+// explicit user prompts (`USER_INPUT` / `USER_EXPLICIT`, excluding `/compact`)
+// are classified against read-only version-verified SQLite step metadata and
+// CLI diagnostic logs so mid-turn steering adds no turn (when that telemetry is
+// unavailable or unverified, root identity and JSONL compactions still work
+// while turn observation is reported unverified and established turn counts are
+// preserved), and a completed compaction is a `CHECKPOINT` entry with source
+// `SYSTEM` and status `DONE`.
 //
-// Both engines also record sub-agent sessions, which can repeat the parent's
-// transcript. Codex writes, for example, its guardian review thread as a
-// rollout of its own whose first `session_meta` names a `parent_thread_id` and
-// a `subagent` source; Claude Code writes sub-agent transcripts of sidechain
-// entries under `<session id>/subagents/`. A sub-agent's log is never the
-// coordinator's own, so it is neither located nor counted.
+// All three engines also record sub-agent sessions, which can repeat the
+// parent's transcript. Codex writes, for example, its guardian review thread as
+// a rollout of its own whose first `session_meta` names a `parent_thread_id`
+// and a `subagent` source; Claude Code writes sub-agent transcripts of
+// sidechain entries under `<session id>/subagents/`; Antigravity records child
+// conversations with a non-empty `parent_conversation_id` or nonzero
+// `nesting_depth` in `conversation_summaries.db`. A sub-agent's log is never
+// the coordinator's own, so it is neither located nor counted.
 //
 // The coordinator's log is located from the session identity the engine gives
 // the commands it runs (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`;
 // `CLAUDE_CODE_SESSION_ID`), corroborated by the identity the log records, or,
-// when no identity is available, from a fresh marker the session printed.
-// Each event keeps a stable identity, so replayed or repeated lines count once
-// and a later, shorter log never lowers a count already recorded.
+// when no identity is available (including Antigravity), from a fresh marker
+// the session printed. Each event keeps a stable identity, so replayed or
+// repeated lines count once and a later, shorter log never lowers a count
+// already recorded.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { classifyAntigravitySteering } from './antigravity-steering.mjs';
+import { antigravityRequestText } from './antigravity-transcript.mjs';
 
-export const ENGINES = ['claude', 'codex'];
+export const ENGINES = ['claude', 'codex', 'antigravity'];
 export const COUNTS_FORMAT = 'agent-workflow coordinator counts';
 export const COUNTS_VERSION = 1;
+
+const require = createRequire(import.meta.url);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The session identity, whether the log starts at the session's beginning, and
@@ -44,8 +63,28 @@ export const COUNTS_VERSION = 1;
  * it is: `root` (a session of its own, `session` its id), `subagent`,
  * `missing` (no readable identity record, as in a log cut before it) or
  * `contradictory` (identity records that disagree), with `reason`.
+ *
+ * For `antigravity`, `file` must be the canonical transcript path
+ * `<appData>/brain/<conversation id>/.system_generated/logs/transcript.jsonl`
+ * with `<appData>/conversation_summaries.db` readable for root-registry
+ * corroboration; otherwise `identity` is `missing`. When
+ * `options.producerIndexFile` is set, the call reads and may rewrite that
+ * per-chain index file, and the caller must hold the chain's exclusive lock.
  */
-export function readSessionLog(engine, text, file = 'the session log') {
+export function readSessionLog(engine, text, file = 'the session log', options = {}) {
+  const records = parseSessionRecords(engine, text, file);
+  return SESSION_ADAPTERS[engine].read(records, file, options);
+}
+
+/** Read the recorded identity and start marker without classifying Antigravity turns. */
+export function readSessionIdentity(engine, text, file = 'the session log') {
+  const records = parseSessionRecords(engine, text, file);
+  const adapter = SESSION_ADAPTERS[engine];
+  const { session, identity, reason, startObserved } = (adapter.readIdentity ?? adapter.read)(records, file);
+  return { session, identity, reason, startObserved };
+}
+
+function parseSessionRecords(engine, text, file) {
   if (!ENGINES.includes(engine)) throw new Error(`unknown engine '${engine}'; the engines are ${ENGINES.join(', ')}`);
   const records = [];
   const lines = text.split(/\r?\n/);
@@ -64,7 +103,7 @@ export function readSessionLog(engine, text, file = 'the session log') {
     }
     if (value && typeof value === 'object' && !Array.isArray(value)) records.push({ value, line: index + 1 });
   });
-  return engine === 'claude' ? readClaude(records) : readCodex(records);
+  return records;
 }
 
 function readClaude(records) {
@@ -186,19 +225,206 @@ function codexIdentity(payload) {
   return { identity: 'root', reason: null, session: id };
 }
 
+function antigravityTranscriptLocation(file) {
+  if (typeof file !== 'string' || path.basename(file) !== 'transcript.jsonl') return null;
+  const logsDir = path.dirname(file);
+  if (path.basename(logsDir) !== 'logs') return null;
+  const systemGeneratedDir = path.dirname(logsDir);
+  if (path.basename(systemGeneratedDir) !== '.system_generated') return null;
+  const conversationDir = path.dirname(systemGeneratedDir);
+  const conversationId = path.basename(conversationDir);
+  if (!UUID_PATTERN.test(conversationId)) return null;
+  const brainDir = path.dirname(conversationDir);
+  if (path.basename(brainDir) !== 'brain') return null;
+  const appData = path.dirname(brainDir);
+  return {
+    session: conversationId.toLowerCase(),
+    appData,
+    registryFile: path.join(appData, 'conversation_summaries.db'),
+  };
+}
+
+function readAntigravityIdentity(location) {
+  if (!location) {
+    return { identity: 'missing', reason: 'transcript path does not identify an Antigravity conversation' };
+  }
+  if (!fs.existsSync(location.registryFile)) {
+    return { identity: 'missing', reason: `conversation registry ${location.registryFile} is unavailable` };
+  }
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = require('node:sqlite'));
+  } catch (error) {
+    return {
+      identity: 'missing',
+      reason: `built-in node:sqlite is unavailable in this Node runtime (${error.message}); Antigravity root identity requires Node.js 22.13 or later with built-in node:sqlite (check the node executable ${process.execPath})`,
+    };
+  }
+  let db;
+  try {
+    db = new DatabaseSync(location.registryFile, { readOnly: true });
+    const rows = db
+      .prepare(
+        'SELECT conversation_id, parent_conversation_id, nesting_depth FROM conversation_summaries WHERE LOWER(conversation_id) = ?',
+      )
+      .all(location.session);
+    if (rows.length === 0) {
+      return { identity: 'missing', reason: `conversation_summaries has no row for ${location.session}` };
+    }
+    if (rows.length > 1) {
+      return {
+        identity: 'contradictory',
+        reason: `conversation_summaries has ${rows.length} rows for ${location.session}`,
+      };
+    }
+    const row = rows[0];
+    const session = typeof row.conversation_id === 'string' && row.conversation_id !== '' ? row.conversation_id : null;
+    const parent = typeof row.parent_conversation_id === 'string' ? row.parent_conversation_id.trim() : null;
+    const depth = row.nesting_depth;
+    if (!session || parent === null || !Number.isSafeInteger(depth) || depth < 0) {
+      return {
+        identity: 'contradictory',
+        reason: 'conversation_summaries row has invalid conversation_id, parent_conversation_id or nesting_depth',
+        session,
+      };
+    }
+    if (parent !== '' || depth > 0) {
+      return {
+        identity: 'subagent',
+        reason: 'conversation_summaries names a parent conversation or nonzero nesting depth',
+        session,
+      };
+    }
+    return { identity: 'root', reason: null, session };
+  } catch (error) {
+    return {
+      identity: 'missing',
+      reason: `unable to read conversation registry ${location.registryFile}: ${error.message}`,
+    };
+  } finally {
+    db?.close();
+  }
+}
+
+function isAntigravityCompactRequest(value) {
+  const request = antigravityRequestText(value.content);
+  return request !== null && /^\/compact(?:\s|$)/.test(request.trim());
+}
+
+function isAntigravityStep(value) {
+  return (
+    Number.isSafeInteger(value.step_index) &&
+    value.step_index >= 0 &&
+    typeof value.type === 'string' &&
+    typeof value.source === 'string'
+  );
+}
+
+function antigravitySessionIdentity(records, location) {
+  const first = records.find(({ value }) => isAntigravityStep(value));
+  return {
+    session: null,
+    ...readAntigravityIdentity(location),
+    startObserved: first?.value.step_index === 0,
+    recognized: first !== undefined,
+  };
+}
+
+function readAntigravity(records, file, options = {}) {
+  const location = antigravityTranscriptLocation(file);
+  const result = {
+    ...antigravitySessionIdentity(records, location),
+    lastStep: -1,
+    turns: [],
+    compactions: [],
+  };
+  const explicitInputs = [];
+  for (const { value } of records) {
+    if (!isAntigravityStep(value)) continue;
+    result.lastStep = Math.max(result.lastStep, value.step_index);
+    if (value.type === 'USER_INPUT' && value.source === 'USER_EXPLICIT') {
+      if (!isAntigravityCompactRequest(value)) explicitInputs.push(value);
+    } else if (value.type === 'CHECKPOINT' && value.source === 'SYSTEM' && value.status === 'DONE') {
+      result.compactions.push({ id: `checkpoint-${value.step_index}`, at: value.created_at ?? null });
+    }
+  }
+  if (result.identity === 'root' && explicitInputs.length > 0) {
+    try {
+      const steeringSteps = classifyAntigravitySteering(location.appData, result.session, explicitInputs, options);
+      for (const input of explicitInputs) {
+        if (!steeringSteps.has(input.step_index)) {
+          result.turns.push({ id: `step-${input.step_index}`, at: input.created_at ?? null });
+        }
+      }
+    } catch (error) {
+      result.turnsUnverified = error.message;
+    }
+  }
+  return dedupe(result);
+}
+
+const SESSION_ADAPTERS = Object.freeze({
+  claude: Object.freeze({
+    read: (records) => readClaude(records),
+    sessionIdFromPath: (file) => {
+      const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(
+        path.basename(file),
+      );
+      return match ? match[1].toLowerCase() : null;
+    },
+    environmentSession: (env) => env.CLAUDE_CODE_SESSION_ID,
+    logRoot: (home, env) =>
+      path.join(
+        env.CLAUDE_CONFIG_DIR && path.isAbsolute(env.CLAUDE_CONFIG_DIR)
+          ? env.CLAUDE_CONFIG_DIR
+          : path.join(home, '.claude'),
+        'projects',
+      ),
+    skipDirectory: (name) => name === 'subagents',
+    isLogFile: (file) => path.basename(file).endsWith('.jsonl'),
+    allowEstablishedFallback: true,
+  }),
+  codex: Object.freeze({
+    read: (records) => readCodex(records),
+    sessionIdFromPath: (file) => {
+      const match = /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(
+        path.basename(file),
+      );
+      return match ? match[1].toLowerCase() : null;
+    },
+    environmentSession: (env) => env.CODEX_THREAD_ID || env.CODEX_SESSION_ID,
+    logRoot: (home, env) =>
+      path.join(
+        env.CODEX_HOME && path.isAbsolute(env.CODEX_HOME) ? env.CODEX_HOME : path.join(home, '.codex'),
+        'sessions',
+      ),
+    skipDirectory: () => false,
+    isLogFile: (file) => {
+      const name = path.basename(file);
+      return name.endsWith('.jsonl') && name.startsWith('rollout-');
+    },
+    allowEstablishedFallback: true,
+  }),
+  antigravity: Object.freeze({
+    read: (records, file, options) => readAntigravity(records, file, options),
+    readIdentity: (records, file) => antigravitySessionIdentity(records, antigravityTranscriptLocation(file)),
+    sessionIdFromPath: (file) => antigravityTranscriptLocation(file)?.session ?? null,
+    environmentSession: () => null,
+    logRoot: (home) => path.join(home, '.gemini', 'antigravity-cli', 'brain'),
+    skipDirectory: (name) => !UUID_PATTERN.test(name) && name !== '.system_generated' && name !== 'logs',
+    isLogFile: (file) => antigravityTranscriptLocation(file) !== null,
+    allowEstablishedFallback: false,
+  }),
+});
+
 /** The session id a log's file name carries, or null. */
 export function sessionIdFromPath(engine, file) {
-  const name = path.basename(file);
-  const match =
-    engine === 'codex'
-      ? /^rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(name)
-      : /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i.exec(name);
-  return match ? match[1].toLowerCase() : null;
+  return SESSION_ADAPTERS[engine]?.sessionIdFromPath(file) ?? null;
 }
 
 /** The session identity the engine gives the commands a session runs, or null. */
 export function environmentSession(engine, env = process.env) {
-  const value = engine === 'codex' ? env.CODEX_THREAD_ID || env.CODEX_SESSION_ID : env.CLAUDE_CODE_SESSION_ID;
+  const value = SESSION_ADAPTERS[engine]?.environmentSession(env);
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
@@ -282,6 +508,9 @@ function checkCounts(data, file) {
       if (!text(entry[key])) fail(`${field}.${key}`, 'must be a nonempty observation time string');
     }
     if (typeof entry.lowerBound !== 'boolean') fail(`${field}.lowerBound`, 'must be a boolean');
+    if (entry.turnsUnverified !== undefined && !text(entry.turnsUnverified)) {
+      fail(`${field}.turnsUnverified`, 'must be a nonempty reason string');
+    }
     for (const key of ['turns', 'compactions']) {
       const events = entry[key];
       const label = `${field}.${key}`;
@@ -360,7 +589,7 @@ export function mergeObservation(
     sessions.push(entry);
   }
   const union = (known, events) => [...new Set([...known, ...events.map((event) => event.id)])];
-  const turns = union(entry.turns.ids, observation.turns);
+  const turns = observation.turnsUnverified ? entry.turns.ids : union(entry.turns.ids, observation.turns);
   const compactions = union(entry.compactions.ids, observation.compactions);
   Object.assign(entry, {
     log,
@@ -369,6 +598,8 @@ export function mergeObservation(
     turns: { count: turns.length, ids: turns },
     compactions: { count: compactions.length, ids: compactions },
   });
+  if (observation.turnsUnverified) entry.turnsUnverified = observation.turnsUnverified;
+  else delete entry.turnsUnverified;
   return { ...counts, current: observation.session, sessions };
 }
 
@@ -379,10 +610,12 @@ export function mergeObservation(
  * readable identity record, such as one cut before its start, is attributed
  * only to a session already established in `counts` whose id its file name
  * carries, and then as a lower bound. Sub-agent and contradictory logs, and an
- * unestablished log without identity, are refused.
+ * unestablished log without identity, are refused. When
+ * `options.producerIndexFile` is set, the call reads and may rewrite that
+ * per-chain index file, and the caller must hold the chain's exclusive lock.
  */
-export function observationFor(engine, file, text, counts) {
-  const observation = readSessionLog(engine, text, file);
+export function observationFor(engine, file, text, counts, options = {}) {
+  const observation = readSessionLog(engine, text, file, options);
   const fileId = sessionIdFromPath(engine, file);
   if (observation.identity === 'root' && fileId !== null && fileId !== observation.session.toLowerCase()) {
     return {
@@ -392,13 +625,17 @@ export function observationFor(engine, file, text, counts) {
     };
   }
   if (observation.identity === 'missing') {
+    const adapter = SESSION_ADAPTERS[engine];
     const established =
+      adapter.allowEstablishedFallback &&
       fileId !== null &&
       counts.sessions.some((entry) => entry.session.toLowerCase() === fileId && entry.engine === engine);
     if (!established) {
       throw new Error(
-        `${file} does not record whose session it is (${observation.reason}), and no established coordinator session ` +
-          "matches its file name; locate the coordinator's log first",
+        adapter.allowEstablishedFallback
+          ? `${file} does not record whose session it is (${observation.reason}), and no established coordinator session ` +
+              "matches its file name; locate the coordinator's log first"
+          : `${file} cannot corroborate root identity (${observation.reason}); counts are unchanged`,
       );
     }
     return {
@@ -434,7 +671,11 @@ export function assessSuccession(counts, thresholds) {
     engine: entry.engine,
     log: entry.log,
     lowerBound: entry.lowerBound,
-    turns: { count: entry.turns.count, threshold: thresholds['turn-threshold'] },
+    turns: {
+      count: entry.turns.count,
+      threshold: thresholds['turn-threshold'],
+      ...(entry.turnsUnverified ? { verified: false, unverified: entry.turnsUnverified } : {}),
+    },
     compactions: { count: entry.compactions.count, threshold: thresholds['compaction-threshold'], observable: true },
     due: reasons.length > 0,
     reasons,
@@ -452,21 +693,12 @@ export function assessSuccession(counts, thresholds) {
 
 /** The directory under the engine's home that holds its session logs. */
 function logRoot(engine, home, env) {
-  return engine === 'claude'
-    ? path.join(
-        env.CLAUDE_CONFIG_DIR && path.isAbsolute(env.CLAUDE_CONFIG_DIR)
-          ? env.CLAUDE_CONFIG_DIR
-          : path.join(home, '.claude'),
-        'projects',
-      )
-    : path.join(
-        env.CODEX_HOME && path.isAbsolute(env.CODEX_HOME) ? env.CODEX_HOME : path.join(home, '.codex'),
-        'sessions',
-      );
+  return SESSION_ADAPTERS[engine].logRoot(home, env);
 }
 
 /** Session log files under `root`, leaving out Claude's sub-agent transcripts. */
 function logFiles(engine, root) {
+  const adapter = SESSION_ADAPTERS[engine];
   const found = [];
   const walk = (dir) => {
     let items;
@@ -479,12 +711,8 @@ function logFiles(engine, root) {
     for (const item of items) {
       const full = path.join(dir, item.name);
       if (item.isDirectory()) {
-        if (!(engine === 'claude' && item.name === 'subagents')) walk(full);
-      } else if (
-        item.isFile() &&
-        item.name.endsWith('.jsonl') &&
-        (engine === 'claude' || item.name.startsWith('rollout-'))
-      ) {
+        if (!adapter.skipDirectory(item.name)) walk(full);
+      } else if (item.isFile() && adapter.isLogFile(full)) {
         found.push(full);
       }
     }
@@ -512,7 +740,7 @@ export function locateLog({ engine, home, env = process.env, session = null, mar
     const candidates = logFiles(engine, root).filter((file) => sessionIdFromPath(engine, file) === id.toLowerCase());
     const established = [];
     for (const file of candidates) {
-      const check = establishLog(engine, file, readSessionLog(engine, fs.readFileSync(file, 'utf8')), id);
+      const check = establishLog(engine, file, readSessionIdentity(engine, fs.readFileSync(file, 'utf8'), file), id);
       if (check.ok) established.push(file);
       else excluded.push({ log: file, reason: check.reason });
     }
@@ -534,7 +762,7 @@ export function locateLog({ engine, home, env = process.env, session = null, mar
     if (fs.statSync(file).mtimeMs < since) continue;
     const text = fs.readFileSync(file, 'utf8');
     if (!text.includes(marker)) continue;
-    const observation = readSessionLog(engine, text);
+    const observation = readSessionIdentity(engine, text, file);
     const fileId = sessionIdFromPath(engine, file);
     if (observation.identity !== 'root') {
       excluded.push({ log: file, reason: observation.reason });

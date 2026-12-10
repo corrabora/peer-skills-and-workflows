@@ -7,14 +7,17 @@ import { spawnSync } from 'node:child_process';
 import { canonicalLocation, hostContext, isWithin, LOCAL_DIRECTORY, localDirectory, machineBase } from './paths.mjs';
 import {
   assessSuccession,
+  ENGINES,
+  environmentSession,
   establishLog,
   locateLog,
   mergeObservation,
   observationFor,
   readCounts,
-  readSessionLog,
+  readSessionIdentity,
   writeCounts,
 } from './succession.mjs';
+import { antigravityHookDefinitions, decodeHookEvent } from './successor-hook-events.mjs';
 import {
   amendTransferSources,
   captureSources,
@@ -45,7 +48,7 @@ export function limits(compactions = 3, turns = 40) {
 function identity(v) {
   return (
     object(v) &&
-    ['claude', 'codex'].includes(v.engine) &&
+    ENGINES.includes(v.engine) &&
     text(v.session) &&
     ID.test(v.session) &&
     typeof v.log === 'string' &&
@@ -88,6 +91,30 @@ export function readChain(root) {
     identity(s.owner) && Array.isArray(s.retired) && s.retired.every(identity),
     `${file}: invalid session identity`,
   );
+  if (s.antigravityHookDelivery !== undefined) {
+    const delivered = s.antigravityHookDelivery;
+    assert(
+      object(delivered) &&
+        Object.entries(delivered).every(
+          ([session, delivery]) =>
+            ID.test(session) &&
+            object(delivery) &&
+            Object.entries(delivery).every(
+              ([name, value]) =>
+                [
+                  'invocationStepCount',
+                  'remindedTurn',
+                  'remindedCompactionCount',
+                  'continuedTurn',
+                  'continuedInvocationStepCount',
+                ].includes(name) &&
+                Number.isSafeInteger(value) &&
+                value >= -1,
+            ),
+        ),
+      `${file}: invalid Antigravity hook delivery history`,
+    );
+  }
   assert(text(s.createdAt) && text(s.updatedAt) && object(s.thresholds), `${file}: missing timestamps/thresholds`);
   assert(
     Object.hasOwn(s.thresholds, 'compaction-threshold') && Object.hasOwn(s.thresholds, 'turn-threshold'),
@@ -250,10 +277,7 @@ function owner(s, caller) {
   assert(matches(s.owner, caller), 'only the recorded current owner can perform this action');
 }
 export function sessionPointer(engine, session, host = hostContext()) {
-  assert(
-    ['claude', 'codex'].includes(engine) && typeof session === 'string' && ID.test(session),
-    'invalid engine/session',
-  );
+  assert(ENGINES.includes(engine) && typeof session === 'string' && ID.test(session), 'invalid engine/session');
   return path.join(machineBase(host), 'successions', 'sessions', `${engine}-${session}.json`);
 }
 export function lookup(engine, session, host = hostContext()) {
@@ -279,10 +303,8 @@ export function register(s, caller, host = hostContext()) {
 // Callers may supply an explicit log after locate's marker fallback. Its root
 // identity still has to match the caller; a parent's/subagent's log is refused.
 export function currentSession({ engine, session, log, host = hostContext() }) {
-  assert(['claude', 'codex'].includes(engine), 'engine must be claude or codex');
-  const given =
-    session ??
-    (engine === 'codex' ? host.env.CODEX_THREAD_ID || host.env.CODEX_SESSION_ID : host.env.CLAUDE_CODE_SESSION_ID);
+  assert(ENGINES.includes(engine), `engine must be ${ENGINES.join(', ')}`);
+  const given = session ?? environmentSession(engine, host.env);
   if (!log) {
     const found = locateLog({ engine, home: host.home, env: host.env, session: given });
     log = found.log;
@@ -293,7 +315,7 @@ export function currentSession({ engine, session, log, host = hostContext() }) {
     'current session identity is unavailable; use succession.mjs marker and locate, then supply --session and --log',
   );
   log = fs.realpathSync(log);
-  const observed = readSessionLog(engine, fs.readFileSync(log, 'utf8'), log);
+  const observed = readSessionIdentity(engine, fs.readFileSync(log, 'utf8'), log);
   const established = establishLog(engine, log, observed, session);
   assert(established.ok, `cannot establish current session: ${established.reason}`);
   return { engine, session, log };
@@ -398,11 +420,14 @@ export function initialize({
 }
 function observeState(s, caller = s.owner) {
   const before = readCounts(s.counts);
-  const obs = observationFor(caller.engine, caller.log, fs.readFileSync(caller.log, 'utf8'), before);
+  // Every caller holds the chain lock, which also serializes the producer-log index.
+  const obs = observationFor(caller.engine, caller.log, fs.readFileSync(caller.log, 'utf8'), before, {
+    producerIndexFile: path.join(s.root, 'antigravity-producer-logs.json'),
+  });
   assert(obs.session === caller.session, 'observed log no longer belongs to the recorded session');
   const counts = mergeObservation(before, { engine: caller.engine, log: caller.log, observation: obs });
   writeCounts(s.counts, counts);
-  return assessSuccession(counts, s.thresholds);
+  return { countsReport: assessSuccession(counts, s.thresholds), lastStep: obs.lastStep };
 }
 export function titles(s) {
   const label = `${s.task} [${s.id.slice(0, 8)}]`;
@@ -723,17 +748,10 @@ export function update(root, caller, action, options = {}, host = hostContext())
   });
 }
 
-// Hook adapters only observe registered sessions and return reminders. They
-// never launch/rename/close an agent or interpret task content as authority.
-export function hook(engine, event, { host = hostContext(), skill } = {}) {
-  assert(object(event) && text(event.session_id), 'hook input needs session_id');
-  const name = event.hook_event_name;
-  assert(['SessionStart', 'UserPromptSubmit', 'Stop'].includes(name), `unsupported hook event ${name}`);
-  let s = lookup(engine, event.session_id, host);
-  if (!s || ['disabled', 'complete'].includes(s.status)) return {};
+function hookReminder(s, event, caller, skill, observe) {
+  const { name } = event;
   let message;
-  let due = false;
-  const caller = { engine, session: event.session_id };
+  let continueOnStop = false;
   if (!matches(s.owner, caller) && !matches(s.transfer?.successor ?? {}, caller)) {
     message = `This session is retired from succession chain ${s.id}. Its current owner is ${s.owner.engine}/${s.owner.session}. Do not resume its task here. Records: ${s.root}.`;
   } else if (s.status === 'transferring') {
@@ -744,33 +762,164 @@ export function hook(engine, event, { host = hostContext(), skill } = {}) {
         : 'Preserve the yield/confirmation/retirement boundary; start no task work until ownership transfers.');
   } else {
     try {
-      if (event.transcript_path)
+      if (event.transcript)
         assert(
-          fs.realpathSync(event.transcript_path) === s.owner.log,
+          fs.realpathSync(event.transcript) === event.ownerTranscript(s.owner.log),
           'hook transcript differs from the recorded session log',
         );
-      s = update(s.root, caller, 'observe', {}, host);
-      const counts = report(s).countsReport;
-      due = counts.due;
+      const counts = observe();
+      const due = counts.due;
+      const unverified = counts.turns.unverified;
+      continueOnStop = due || Boolean(unverified);
+      const turnText = !unverified
+        ? `${counts.turns.count}/${counts.turns.threshold} turns`
+        : counts.turns.count > 0
+          ? `${counts.turns.count}/${counts.turns.threshold} established turns (turn observation is unverified: ${unverified})`
+          : `no established turn count (turn observation is unverified: ${unverified})`;
       message =
-        `Succession ${s.id}, observed in the session log: ${counts.compactions.count}/${counts.compactions.threshold} compactions, ${counts.turns.count}/${counts.turns.threshold} turns${counts.lowerBound ? ' (known lower bound)' : ''}. ` +
+        `Succession ${s.id}, observed in the session log: ${counts.compactions.count}/${counts.compactions.threshold} compactions, ${turnText}${counts.lowerBound ? ' (known lower bound)' : ''}. ` +
         `Load ${skill}; preserve ${path.join(s.root, 'continuation.md')}. ` +
         (due
-          ? 'Succession is due. Start no new work batch; prepare and transfer at the next safe checkpoint.'
-          : name === 'Stop'
-            ? 'Update the continuation record after consequential decisions.'
-            : 'This hook can run before the current prompt or compaction is written to the log. Run the helper observe check in this session before task work; use that result to decide whether succession is due. Do not add to counts from this reminder.');
+          ? `Succession is due${unverified ? ' from established counts' : ''}. Start no new work batch; prepare and transfer at the next safe checkpoint.`
+          : unverified
+            ? 'This reminder establishes no due status and authorizes no transfer. ' +
+              (name === 'Stop'
+                ? 'Report the unverified turn observation and update the continuation record after consequential decisions.'
+                : 'Run the helper observe check in this session before task work; do not add to counts from this reminder.')
+            : name === 'Stop'
+              ? 'Update the continuation record after consequential decisions.'
+              : 'This hook can run before the current prompt or compaction is written to the log. Run the helper observe check in this session before task work; use that result to decide whether succession is due. Do not add to counts from this reminder.');
+      if (event.persistent && due && name !== 'Stop') {
+        message += ' Recheck the session log with the observe command before acting on a newly arrived event.';
+      }
     } catch (e) {
-      due = true;
+      continueOnStop = true;
       message = `Succession observation is unverified: ${e.message}. Load ${skill}; preserve ${s.root} and report the blocker before new work. Do not reset counts.`;
     }
   }
-  if (name === 'Stop') return due && !event.stop_hook_active ? { decision: 'block', reason: message } : {};
-  return { hookSpecificOutput: { hookEventName: name, additionalContext: message } };
+  return { continueOnStop, message };
+}
+
+function observedAntigravityTurn(s, caller) {
+  try {
+    const session = readCounts(s.counts).sessions.find((entry) => matches(entry, caller));
+    return (
+      session?.turns.ids.reduce((latest, id) => {
+        const step = /^step-(\d+)$/.exec(id);
+        return step ? Math.max(latest, Number(step[1])) : latest;
+      }, -1) ?? -1
+    );
+  } catch {
+    return -1;
+  }
+}
+
+function deliverAntigravityHook(root, event, caller, skill) {
+  return locked(root, () => {
+    const s = readChain(root);
+    if (['disabled', 'complete'].includes(s.status)) return {};
+    const deliveries = s.antigravityHookDelivery ?? {};
+    const prior = Object.hasOwn(deliveries, caller.session) ? deliveries[caller.session] : {};
+    const priorStepCount = prior.invocationStepCount ?? -1;
+    const stepCount = Number.isSafeInteger(event.stepCount) && event.stepCount >= 0 ? event.stepCount : -1;
+    if (event.name === 'PreInvocation' && stepCount >= 0 && stepCount <= priorStepCount) return {};
+
+    const next = { ...prior };
+    const freshBoundary = event.name === 'PreInvocation' && stepCount > priorStepCount;
+    if (freshBoundary) {
+      // A continuation recorded before any corroborated boundary belongs to
+      // boundary -1, so the first later fresh boundary can continue once.
+      if (prior.continuedTurn !== undefined && prior.continuedInvocationStepCount === undefined) {
+        next.continuedInvocationStepCount = priorStepCount;
+      }
+      next.invocationStepCount = stepCount;
+    }
+
+    let lastStep = -1;
+    let compactions;
+    let turnsUnverified = false;
+    let continueOnStop;
+    let message;
+    try {
+      ({ continueOnStop, message } = hookReminder(s, event, caller, skill, () => {
+        const observed = observeState(s);
+        lastStep = observed.lastStep;
+        compactions = observed.countsReport.compactions;
+        turnsUnverified = Boolean(observed.countsReport.turns.unverified);
+        return observed.countsReport;
+      }));
+    } catch (error) {
+      if (freshBoundary) {
+        s.antigravityHookDelivery = { ...deliveries, [caller.session]: next };
+        save(s);
+      }
+      throw error;
+    }
+    const turn = observedAntigravityTurn(s, caller);
+    if (event.name === 'PreInvocation') {
+      const promptMayBeUnflushed = freshBoundary && stepCount === lastStep + 1;
+      const uncoveredDueCheckpoint =
+        freshBoundary &&
+        compactions !== undefined &&
+        compactions.count >= compactions.threshold &&
+        compactions.count > (prior.remindedCompactionCount ?? 0);
+      const unverifiedFreshBoundary = freshBoundary && turnsUnverified;
+      // An uncovered checkpoint, an unverified fresh invocation, or a first
+      // invocation ahead of the transcript can require a reminder while the
+      // established turn is unchanged.
+      if (
+        turn >= 0 &&
+        turn === prior.remindedTurn &&
+        stepCount <= lastStep + 1 &&
+        !promptMayBeUnflushed &&
+        !uncoveredDueCheckpoint &&
+        !unverifiedFreshBoundary
+      ) {
+        if (freshBoundary) {
+          s.antigravityHookDelivery = { ...deliveries, [caller.session]: next };
+          save(s);
+        }
+        return {};
+      }
+      next.remindedTurn = turn;
+      if (compactions) next.remindedCompactionCount = compactions.count;
+    } else if (event.name === 'Stop') {
+      const boundary = priorStepCount;
+      const alreadyContinued =
+        boundary >= 0 && prior.continuedInvocationStepCount !== undefined
+          ? prior.continuedInvocationStepCount === boundary
+          : prior.continuedTurn === turn;
+      if (!continueOnStop || alreadyContinued) return {};
+      next.continuedTurn = turn;
+      if (boundary >= 0) next.continuedInvocationStepCount = boundary;
+    }
+    if (event.name !== 'SessionStart') s.antigravityHookDelivery = { ...deliveries, [caller.session]: next };
+    save(s);
+    return event.output(message, continueOnStop);
+  });
+}
+
+// Hook adapters only observe registered sessions and return reminders. They
+// never launch/rename/close an agent or interpret task content as authority.
+export function hook(engine, input, { host = hostContext(), skill } = {}) {
+  const event = decodeHookEvent(engine, input);
+  if (!event) return {};
+  const s = lookup(engine, event.session, host);
+  if (!s || ['disabled', 'complete'].includes(s.status)) return {};
+  const caller = { engine, session: event.session };
+  if (event.persistent) return deliverAntigravityHook(s.root, event, caller, skill);
+  const { continueOnStop, message } = hookReminder(
+    s,
+    event,
+    caller,
+    skill,
+    () => report(update(s.root, caller, 'observe', {}, host)).countsReport,
+  );
+  return event.output(message, continueOnStop);
 }
 
 export function hookConfig(engine, script, executable = process.execPath, platform = process.platform) {
-  assert(['claude', 'codex'].includes(engine), 'engine must be claude or codex');
+  assert(ENGINES.includes(engine), `engine must be ${ENGINES.join(', ')}`);
   const quote = (v) => {
     if (platform !== 'win32') return `'${v.replaceAll("'", "'\\''")}'`;
     assert(
@@ -780,6 +929,7 @@ export function hookConfig(engine, script, executable = process.execPath, platfo
     return `"${v}"`;
   };
   const command = `${quote(executable)} ${quote(script)} hook --engine ${engine}`;
+  if (engine === 'antigravity') return antigravityHookDefinitions(command);
   return {
     hooks: Object.fromEntries(
       ['SessionStart', 'UserPromptSubmit', 'Stop'].map((name) => [name, [{ hooks: [{ type: 'command', command }] }]]),

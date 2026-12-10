@@ -14,7 +14,7 @@ omitted when the engine exposes its current identity in the environment.
 ## Discovery and storage
 
 ```text
-node <helper> find --engine <claude|codex>
+node <helper> find --engine <claude|codex|antigravity> [--session <observed id>]
 node <helper> init --engine <engine> --workspace <canonical checkout or folder> --task <short task title>
 node <helper> status --root <chain root>
 ```
@@ -24,6 +24,59 @@ root session log through the shared `tools/succession.mjs` observer. If the
 engine supplies no identity, use that tool's `marker`, then in a later call
 `locate --engine <engine> --marker <printed marker>`. Supply the resulting
 `--session` and `--log` to initialization. Never choose a log by recency alone.
+
+For Antigravity CLI, use engine `antigravity` and supply the established
+conversation ID on subsequent commands. The observer reads the primary
+`transcript.jsonl` below the conversation's `brain` directory and corroborates
+the ID, parent and nesting depth with the CLI's `conversation_summaries.db`.
+Use the root conversation ID. The same CLI directory can hold separate native
+subagent transcripts. An unreadable registry or ambiguous path needs
+reconciliation before starting a chain.
+
+Antigravity registration and observation require working `node:sqlite`,
+readable corroborating root registry data in `conversation_summaries.db`, and a
+valid root JSONL transcript; if any of those checks fail, the helper refuses to
+register or observe. After root identity and source checks succeed,
+steering-metadata, step-match, or producer-version problems degrade turn
+classification only, leaving registration, reminder delivery, compaction
+counting, and JSONL capture active. Turn classification is verified for macOS
+`agy 1.5.25` and `1.5.26`. The observer matches the JSONL input's conversation,
+step index and timestamp to the read-only `conversations/<conversation-id>.db`
+step. A unique sending record in `log/cli-*.log` establishes the producing
+version for that same conversation and input second. Those producer-log
+timestamps carry no timezone offset and are read in the observer's current local
+zone, so a zone mismatch with the producer or a DST fall-back ambiguity can
+prevent an exact match and leave new turn counts unverified while established
+counts are retained. Chain observations maintain
+`<chain root>/antigravity-producer-logs.json` under the chain lock as a v1 JSON
+cache of eligible `log/cli-*.log` scans (storing producer versions per file and
+raw wall-time send tuples only for conversations the chain has observed,
+rescanning once when a new conversation is observed), never evidence of its own: unchanged files are
+reused without opening them, appended files scan incrementally after verifying
+head and tail boundary digests, replaced or removed files are rescanned or
+pruned before matching, a corrupt, unknown-version or mismatched-directory cache
+is discarded and rebuilt by a full scan, and a symlinked or non-regular index
+path or uncertain live-log coverage reports turns unverified without overwriting
+the index. Deleting the cache is safe; the direct `tools/succession.mjs observe`
+command stays stateless without an index. SQLite metadata field 33
+equal to `1` marks mid-turn steering. That input contributes its original text
+from JSONL without adding a turn. Because the cache stores raw log scans rather
+than per-input proof, each observation checks all non-compact explicit inputs in
+the observed root history together: a single unmatched earlier input leaves new
+turn observations unverified until that history can be corroborated. When the producing version, matching step, or
+SQLite steering metadata cannot be verified, the chain still registers and
+observes. The counts report then carries `turns.verified: false` and the reason
+in `turns.unverified`; an observation outage adds no turns, keeping the turn
+count at the last established verified value (or zero when none is established).
+Compactions and JSONL text are still recorded. Report the unverified turn
+count: an established verified turn count can still meet the turn threshold and
+make succession due, while an unverified `Stop` continuation supplies no new
+due evidence or transfer authority, and the compaction threshold and a
+requested handoff still apply. Any other producer version, including a later
+CLI update, remains unverified until its histories are checked against this
+contract. Use Node.js 22.13 or later with the built-in `node:sqlite` module
+available. Older Node 22 builds may require `--experimental-sqlite` or lack the
+module.
 
 Storage selection is deterministic:
 
@@ -101,13 +154,21 @@ immutable `instructions/<sha256>.json` records. `state.json` names the current
 record; a failed publication cannot replace that pointer with partial evidence.
 Source records are v1, owned by `tools/lib/successor-instructions.mjs`.
 
-The adapters retain Codex user `response_item` message text and Claude user
-message text and queued-command steering. They exclude structurally identified
-tool results, meta messages and compaction summaries. User-channel origin stays
-unverified: neither adapter can prove that a message came from the operator
-rather than an injected preamble. Interpret authority and addressees from the
-original task context, not a channel label. A hash proves byte identity, not
-completeness, authorship or understanding.
+The adapters retain Codex user `response_item` text, Claude user messages and
+queued-command steering, and Antigravity's explicit user request body. They
+exclude structurally identified tool results, meta messages and compaction
+summaries. Determine authority and addressees from the original task context.
+Channel labels identify where a message appeared, and hashes verify byte
+identity.
+
+Antigravity retains original requests and steering in their observed order. When
+the primary record marks its content truncated, the helper joins the record to
+`transcript_full.jsonl` by native step identity and checks its matching fields.
+The capture retains both contributing file prefixes. A changed prefix or an
+inconsistent snapshot leaves the last committed capture intact. The helper
+retries a partial final record against fresh bytes and reports unresolved text
+through source limitations. Reconcile those limitations before
+preparing a transfer.
 
 Claude entries retain their parent and captured instruction ancestry. Branches
 or unresolved ancestry are limitations, not a reconstructed active conversation.
@@ -184,24 +245,22 @@ too.
 - **Plugin:** the engine loaded this skill as `peer:successor` from its `peer`
   plugin installation and reports `peer@peer` installed and enabled: in Claude
   Code, through `claude plugin list --json`; in Codex, through
-  `[plugins."peer@peer"]` in its `config.toml`. The plugin's manifest supplies
-  the hooks, so personal skill links and user hook entries are neither expected
-  nor checked; skip the linked installation checks. Do not run
+  `[plugins."peer@peer"]` in its `config.toml`; in Antigravity, through
+  `agy plugin list --json`. Antigravity reads the installed plugin's root
+  `hooks.json` and runs its relative helper command from that plugin's directory.
+  Skip the linked installation checks. Do not run
   `tools/install.mjs link` or merge a `hook-config` fragment: either adds a
   second copy of each hook. Where the engine exposes the hooks it discovered,
-  confirm that its `SessionStart`, `UserPromptSubmit` and `Stop` successor
-  commands come from that plugin installation.
+  confirm that the engine's lifecycle commands come from that plugin installation.
 - **Linked:** the engine loaded this skill through a link in its personal skill
   directory that resolves to a checkout. That checkout's
   `node tools/install.mjs link workflow` installs the hooks in each engine's
   user settings, `check workflow` checks their definitions and
-  `unlink workflow` removes only installer-owned entries. The check inspects
-  both engines. Read the package-reference result and this engine's link and
-  hook results separately from the other engine's: it may use the plugin or
-  have no installation. Report those other-engine failures without repairing
-  that engine or treating them as failures of this session's setup. A failed
-  package-reference or current-engine check still needs resolution; a passing
-  check establishes definitions, not trust or delivery.
+  `unlink workflow` removes only installer-owned entries. For Antigravity the
+  named group is `peer-successor` in `~/.gemini/config/hooks.json`. Use
+  `--engine antigravity` to check that route separately when the other engines
+  use different installs. Resolve package reference and current-engine checks
+  before testing delivery.
 - **Neither:** use the manual fragment below.
 
 If both the plugin and a linked `workflow` set supply hooks to the same engine,
@@ -214,15 +273,17 @@ delivery.
 node <helper> hook-config --engine <engine>
 ```
 
-This prints a configuration fragment, changing no settings. Its three command
-hooks use `SessionStart`, `UserPromptSubmit` and `Stop`, and read JSON events
-from stdin. Use it only when neither installation supplies the hooks. Inspect
+This prints a configuration fragment, changing no settings. Claude and Codex
+use `SessionStart`, `UserPromptSubmit` and `Stop`. Antigravity uses
+`SessionStart`, `PreInvocation` and `Stop`. Each handler reads a JSON event
+from stdin. Use the fragment only when neither installation supplies the hooks. Inspect
 the host's discovered hooks first, since multiple configuration layers can run
 the same command. Merge the entries into the host's supported hook
 configuration, preserving every unrelated hook and avoiding duplicate commands.
 Use the current engine documentation and effective settings to locate that file:
-[Codex hooks](https://learn.chatgpt.com/docs/hooks) and
-[Claude Code hooks](https://code.claude.com/docs/en/hooks).
+[Codex hooks](https://learn.chatgpt.com/docs/hooks),
+[Claude Code hooks](https://code.claude.com/docs/en/hooks), and
+[Antigravity hooks](https://antigravity.google/docs/hooks/).
 Every source's hooks are session-scoped by the pointer lookup: unregistered,
 disabled and completed sessions return no instructions.
 
@@ -242,9 +303,29 @@ Verify a real event reaches the helper and returns the chain reminder before
 claiming delivery works. An isolated synthetic hook test establishes protocol
 behavior, not that the live host loaded the configuration.
 
-`SessionStart` restores the reminder on resume and after compaction;
-`UserPromptSubmit` refreshes it on new prompts. `Stop` asks for one continuation
-when due or observation failed, honoring `stop_hook_active` to prevent a loop.
+Claude and Codex use `SessionStart` and `UserPromptSubmit` to restore context.
+Their `Stop` uses `stop_hook_active` to prevent repeated continuation.
+Antigravity `SessionStart` fires when a conversation starts. Do not rely on
+it after a resume, where tested CLI versions did not fire it: a registered
+root's reminder after resume arrives from the first `PreInvocation` of the
+next prompt, before the model proceeds. A resumed conversation left idle
+receives no reminder.
+Antigravity `PreInvocation` suppresses repeated model steps and overlapping
+deliveries for the same first-invocation boundary, while delivering the explicit
+observation reminder on a corroborated fresh first invocation before its prompt
+flushes, while turn observation is unverified, or after a newly observed due
+checkpoint without a covered reminder.
+Antigravity `Stop` checks `continuationActive`, `executionNum` and `fullyIdle`.
+It requests at most one continuation per corroborated boundary at a due or
+unverified stop, falling back conservatively to the last continued turn when
+no later boundary is corroborated. A continuation for an unverified observation
+supplies no new due evidence or transfer authority.
+In Antigravity CLI, inspect `/hooks` and check the command path against the
+loaded installation. For a delivery check, leave one source enabled in a
+disposable profile, resume the registered root conversation with a prompt,
+and verify the actual reminder and its chain ID in that prompt's first
+`PreInvocation` response. A matching group name alone can
+still load two handlers. Verify delivery again after changing sources.
 No hooks launch agents or mutate the task. Persisted counts remain sourced
 from the session log, so a hook replay never increments them. The host may fire
 a prompt or compaction hook before recording that event. A not-due reminder

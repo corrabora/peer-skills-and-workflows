@@ -4,8 +4,8 @@
 // Writes only the counts file named by --counts; prints JSON.
 //
 //   node tools/succession.mjs marker
-//   node tools/succession.mjs locate --engine <claude|codex> [--session <id> | --marker <text> [--since-hours <n>]]
-//   node tools/succession.mjs observe --engine <claude|codex> --log <session log> --counts <file>
+//   node tools/succession.mjs locate --engine <engine> [--session <id> | --marker <text> [--since-hours <n>]]
+//   node tools/succession.mjs observe --engine <engine> --log <session log> --counts <file>
 //     --compaction-threshold <n> --turn-threshold <n> [--lower-bound]
 //   node tools/succession.mjs show --counts <file> --compaction-threshold <n> --turn-threshold <n>
 //
@@ -36,8 +36,8 @@ import {
 
 const USAGE = [
   'node tools/succession.mjs marker',
-  'node tools/succession.mjs locate --engine <claude|codex> [--session <id> | --marker <text> [--since-hours <n>]]',
-  'node tools/succession.mjs observe --engine <claude|codex> --log <file> --counts <file> --compaction-threshold <n> --turn-threshold <n> [--lower-bound]',
+  `node tools/succession.mjs locate --engine <${ENGINES.join('|')}> [--session <id> | --marker <text> [--since-hours <n>]]`,
+  `node tools/succession.mjs observe --engine <${ENGINES.join('|')}> --log <file> --counts <file> --compaction-threshold <n> --turn-threshold <n> [--lower-bound]`,
   'node tools/succession.mjs show --counts <file> --compaction-threshold <n> --turn-threshold <n>',
 ].join('\n       ');
 

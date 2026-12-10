@@ -6,7 +6,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { checkReferences, PACKAGE_SKILLS, referencesIn } from './install.mjs';
 import { isWithin } from './paths.mjs';
 import { parseArchiveReleaseUrl, SEMVER, SHA256_HEX } from './plugin-archive-format.mjs';
-import { PAYLOAD_DIRECTORY } from './plugin-payload.mjs';
+import {
+  ANTIGRAVITY_HOOK_EVENTS,
+  ANTIGRAVITY_HOOK_GROUP,
+  ANTIGRAVITY_PLUGIN_HOOK_COMMAND,
+  ANTIGRAVITY_PLUGIN_HOOKS_FILE,
+  PAYLOAD_DIRECTORY,
+} from './plugin-payload.mjs';
 
 const EVENTS = ['SessionStart', 'Stop', 'UserPromptSubmit'];
 const requireCondition = (value, message) => {
@@ -206,6 +212,20 @@ export function checkPluginPackage({ sourceRoot, out }) {
       typeof agyManifest.description === 'string' && agyManifest.description.trim() !== '',
       `${agyManifestPath}: description is required`,
     );
+    const agyHooks = read(ANTIGRAVITY_PLUGIN_HOOKS_FILE);
+    fields(agyHooks, [ANTIGRAVITY_HOOK_GROUP], ANTIGRAVITY_PLUGIN_HOOKS_FILE);
+    fields(
+      agyHooks[ANTIGRAVITY_HOOK_GROUP],
+      ANTIGRAVITY_HOOK_EVENTS,
+      `${ANTIGRAVITY_PLUGIN_HOOKS_FILE}: ${ANTIGRAVITY_HOOK_GROUP}`,
+    );
+    const expectedAgyHandlers = [{ type: 'command', command: ANTIGRAVITY_PLUGIN_HOOK_COMMAND }];
+    for (const event of ANTIGRAVITY_HOOK_EVENTS) {
+      requireCondition(
+        isDeepStrictEqual(agyHooks[ANTIGRAVITY_HOOK_GROUP][event], expectedAgyHandlers),
+        `${ANTIGRAVITY_PLUGIN_HOOKS_FILE}: ${event} must run exactly one quoted antigravity successor command`,
+      );
+    }
     for (const engine of ['codex', 'claude']) {
       const manifestPath = `.${engine}-plugin/plugin.json`;
       const manifest = read(manifestPath);

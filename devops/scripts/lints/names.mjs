@@ -9,4 +9,5 @@ export const LINT_NAMES = Object.freeze([
   'no-plan-refs-lint',
   'no-external-refs-lint',
   'no-transcript-refs-lint',
+  'no-finding-refs-lint',
 ]);

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { hookConfig } from './successor.mjs';
+import { ANTIGRAVITY_HOOK_EVENTS } from './successor-hook-events.mjs';
 import { isOwnedLink } from './install.mjs';
 import {
   DEFAULT_HOOK_ENGINE_IDS,
@@ -70,7 +71,7 @@ function validateConfig(snapshot) {
   }
 }
 
-function readReceipt(snapshot, engine, platform) {
+function readReceipt(snapshot, engine, platform, format) {
   if (snapshot.bytes === null) return null;
   const r = snapshot.value;
   if (
@@ -84,10 +85,12 @@ function readReceipt(snapshot, engine, platform) {
   ) {
     throw new Error(`${snapshot.file}: unsupported or malformed ownership receipt; preserved`);
   }
-  validateConfig({ file: snapshot.file, value: { hooks: r.ownedHooks } });
-  const allowed = hookConfig(engine, path.join(r.sourceRoot, 'tools', 'successor.mjs'), r.executable, platform).hooks;
-  for (const [event, groups] of Object.entries(r.ownedHooks)) {
-    if (groups.length !== 1 || !isDeepStrictEqual(groups, allowed[event])) {
+  format.validate?.({ file: snapshot.file, value: { hooks: r.ownedHooks } });
+  const allowed = format.definitions(
+    hookConfig(engine, path.join(r.sourceRoot, 'tools', 'successor.mjs'), r.executable, platform),
+  );
+  for (const [entryKey, definition] of Object.entries(r.ownedHooks)) {
+    if (!Object.hasOwn(allowed, entryKey) || !isDeepStrictEqual(definition, allowed[entryKey])) {
       throw new Error(`${snapshot.file}: ownership includes an unexpected hook; preserved`);
     }
   }
@@ -130,29 +133,72 @@ function removeOwned(config, ownedHooks) {
   if (config.hooks && Object.keys(config.hooks).length === 0) delete config.hooks;
 }
 
+const groupedHooks = {
+  events: ['SessionStart', 'UserPromptSubmit', 'Stop'],
+  validate: validateConfig,
+  definitions: (config) => config.hooks,
+  matches: (config, event, [group]) => matches(config, event, group),
+  conflicts: (config, event, [group]) => altered(config, event, group),
+  add(config, event, [group]) {
+    config.hooks ??= {};
+    config.hooks[event] ??= [];
+    config.hooks[event].push(group);
+  },
+  removeOwned,
+};
+
+function namedConflict(config, name, definition) {
+  return Object.hasOwn(config, name) && !isDeepStrictEqual(config[name], definition);
+}
+
+function namedMatches(config, name, definition) {
+  if (namedConflict(config, name, definition)) return 0;
+  return Object.values(config).filter((entry) => isDeepStrictEqual(entry, definition)).length;
+}
+
+const antigravityHooks = {
+  events: ANTIGRAVITY_HOOK_EVENTS,
+  definitions: (config) => config,
+  matches: namedMatches,
+  conflicts: namedConflict,
+  add(config, name, definition) {
+    config[name] = definition;
+  },
+  removeOwned(config, owned) {
+    for (const [name, definition] of Object.entries(owned)) {
+      if (!Object.hasOwn(config, name)) continue;
+      if (namedConflict(config, name, definition)) {
+        throw new Error(`${name}: owned hook definition was modified; preserved for review`);
+      }
+      if (namedMatches(config, name, definition) > 1) {
+        throw new Error(`${name}: duplicate owned hook definitions; reconcile before updating or removing`);
+      }
+      delete config[name];
+    }
+  },
+};
+
 function one({ action, sourceRoot, scope, skillScope, executable, platform, out }) {
+  const format = scope.engine === 'antigravity' ? antigravityHooks : groupedHooks;
   const receiptFile = scope.receiptFile;
   if (typeof receiptFile !== 'string' || receiptFile === '') {
     throw new Error(`${scope.file}: resolved hook scope is missing receiptFile`);
   }
   const inspect = () => {
     const config = read(scope.file);
-    validateConfig(config);
+    format.validate?.(config);
     const receiptSnapshot = read(receiptFile);
-    const receipt = readReceipt(receiptSnapshot, scope.engine, platform);
+    const receipt = readReceipt(receiptSnapshot, scope.engine, platform, format);
     return { config, receiptSnapshot, receipt };
   };
-  const expected = hookConfig(
-    scope.engine,
-    path.join(sourceRoot, 'tools', 'successor.mjs'),
-    executable,
-    platform,
-  ).hooks;
+  const expected = format.definitions(
+    hookConfig(scope.engine, path.join(sourceRoot, 'tools', 'successor.mjs'), executable, platform),
+  );
   if (action === 'check') {
     const { config, receipt } = inspect();
-    for (const [event, [group]] of Object.entries(expected)) {
-      if (matches(config.value, event, group) !== 1)
-        throw new Error(`${event}: missing, changed or duplicate required hook in ${scope.file}`);
+    for (const [entryKey, definition] of Object.entries(expected)) {
+      if (format.matches(config.value, entryKey, definition) !== 1)
+        throw new Error(`${entryKey}: missing, changed or duplicate required hook in ${scope.file}`);
     }
     if (receipt && receipt.sourceRoot !== sourceRoot)
       throw new Error(`${receiptFile}: hooks belong to ${receipt.sourceRoot}`);
@@ -195,11 +241,11 @@ function one({ action, sourceRoot, scope, skillScope, executable, platform, out 
     const updated = structuredClone(config.value);
     const retainedOwned = {};
     const obsolete = {};
-    for (const [event, groups] of Object.entries(receipt?.ownedHooks ?? {})) {
-      if (action === 'link' && isDeepStrictEqual(groups, expected[event])) retainedOwned[event] = groups;
-      else obsolete[event] = groups;
+    for (const [entryKey, definition] of Object.entries(receipt?.ownedHooks ?? {})) {
+      if (action === 'link' && isDeepStrictEqual(definition, expected[entryKey])) retainedOwned[entryKey] = definition;
+      else obsolete[entryKey] = definition;
     }
-    removeOwned(updated, obsolete);
+    format.removeOwned(updated, obsolete);
     if (action === 'unlink') {
       if (config.bytes !== null) write(config, updated);
       unchanged(receiptSnapshot);
@@ -208,25 +254,23 @@ function one({ action, sourceRoot, scope, skillScope, executable, platform, out 
       return;
     }
     const ownedHooks = {};
-    for (const [event, [group]] of Object.entries(expected)) {
-      const count = matches(updated, event, group);
-      if (count > 1) throw new Error(`${event}: duplicate required hooks in ${scope.file}; preserved for review`);
+    for (const [entryKey, definition] of Object.entries(expected)) {
+      const count = format.matches(updated, entryKey, definition);
+      if (count > 1) throw new Error(`${entryKey}: duplicate required hooks in ${scope.file}; preserved for review`);
       if (count === 1) {
-        if (retainedOwned[event]) ownedHooks[event] = [group];
+        if (retainedOwned[entryKey]) ownedHooks[entryKey] = definition;
         continue; // pre-existing matching hook: use, but do not own or remove
       }
-      if (altered(updated, event, group))
-        throw new Error(`${event}: conflicting definition of the successor command in ${scope.file}; preserved`);
-      updated.hooks ??= {};
-      updated.hooks[event] ??= [];
-      updated.hooks[event].push(group);
-      ownedHooks[event] = [group];
+      if (format.conflicts(updated, entryKey, definition))
+        throw new Error(`${entryKey}: conflicting definition of the successor command in ${scope.file}; preserved`);
+      format.add(updated, entryKey, definition);
+      ownedHooks[entryKey] = definition;
     }
     write(config, updated);
     // If receipt publication fails, report failure. A retry preserves exact
     // unrecorded entries as pre-existing rather than claiming their ownership.
     write(receiptSnapshot, { version: 1, engine: scope.engine, sourceRoot, executable, ownedHooks });
-    out.info(`hooks installed ${scope.file} (SessionStart, UserPromptSubmit, Stop)`);
+    out.info(`hooks installed ${scope.file} (${format.events.join(', ')})`);
     if (scope.engine === 'codex')
       out.info(
         'hooks review: open /hooks in Codex and trust each new or changed definition; the installer never changes trust records.',

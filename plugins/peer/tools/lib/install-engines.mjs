@@ -29,6 +29,12 @@ function agentsSkillDir({ platform, home }) {
   return p.join(home, '.agents', 'skills');
 }
 
+function antigravityConfigDir({ platform, home }) {
+  const p = pathFor(platform);
+  requireHome(home, p);
+  return p.join(home, '.gemini', 'config');
+}
+
 /** Supported linked-installer engine descriptors in canonical reporting order. */
 export const INSTALL_ENGINES = Object.freeze([
   Object.freeze({
@@ -70,16 +76,24 @@ export const INSTALL_ENGINES = Object.freeze([
   Object.freeze({
     id: 'antigravity',
     cli: 'agy',
-    hasSupportHooks: false,
+    hasSupportHooks: true,
     sharedSkillScope: true,
     skillDir: agentsSkillDir,
     configDirs: ({ platform, home }) => {
       const p = pathFor(platform);
       requireHome(home, p);
-      return [p.join(home, '.gemini', 'config'), p.join(home, '.gemini', 'antigravity-cli')];
+      return [antigravityConfigDir({ platform, home }), p.join(home, '.gemini', 'antigravity-cli')];
     },
-    hookScope: null,
-    unsupportedHookNote: 'hooks note antigravity: successor support hooks are not managed for antigravity yet',
+    hookScope: (host) => {
+      const dir = antigravityConfigDir(host);
+      const p = pathFor(host.platform);
+      return {
+        engine: 'antigravity',
+        file: p.join(dir, 'hooks.json'),
+        receiptFile: p.join(dir, HOOK_RECEIPT_NAME),
+      };
+    },
+    unsupportedHookNote: null,
   }),
 ]);
 

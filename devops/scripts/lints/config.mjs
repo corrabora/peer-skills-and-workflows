@@ -6,6 +6,7 @@ const SETTINGS = {
   'no-plan-refs-lint': ['planWords', 'planRoots'],
   'no-external-refs-lint': [],
   'no-transcript-refs-lint': ['transcripts'],
+  'no-finding-refs-lint': [],
 };
 
 // The shape checks the JSON readers of the lints share, each importing what it
@@ -28,6 +29,12 @@ function validGlob(value) {
     .split('/')
     .every((part) => part !== '' && part !== '.' && part !== '..' && (!part.includes('**') || part === '**'));
 }
+
+// Lints whose rule no configuration may narrow: the only exclusions they accept
+// are trees that are not authored here, verified by their own checks instead.
+const FIXED_EXCLUSIONS = {
+  'no-finding-refs-lint': ['tools/vendor/**', 'plugins/peer/**'],
+};
 
 function transcriptRoot(value) {
   if (!nonempty(value)) return null;
@@ -95,6 +102,15 @@ export function readLintConfig(lint, text, file) {
             'Use a repository-relative forward-slash glob with *, ?, or whole-segment **; no bracket, brace, dot or empty segments.',
           );
         if (!reasonOK) add('exclusion-reason-missing', `${pointer}/reason`, 'An exclusion needs a nonempty reason.');
+        const fixed = FIXED_EXCLUSIONS[lint];
+        if (globOK && fixed && !fixed.includes(row.glob)) {
+          add(
+            'exclusion-not-permitted',
+            `${pointer}/glob`,
+            `${lint} accepts only the exclusions ${fixed.join(' and ')}; fix the content instead of excluding it.`,
+          );
+          return;
+        }
         if (globOK && reasonOK) result.config.exclude.push({ glob: row.glob, reason: row.reason.trim() });
       });
   }

@@ -314,6 +314,13 @@ test('user hook destinations follow native platform rules and explicit config ho
       // external-ref: the fixture names a synthetic home path to test platform-specific path handling
       receiptFile: `C:\\Users\\Ada\\.claude\\${HOOK_RECEIPT_NAME}`,
     },
+    {
+      engine: 'antigravity',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      file: 'C:\\Users\\Ada\\.gemini\\config\\hooks.json',
+      // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+      receiptFile: path.win32.join('C:\\Users\\Ada', '.gemini', 'config', HOOK_RECEIPT_NAME),
+    },
   ]);
   assert.deepEqual(
     supportHookScopes({
@@ -325,6 +332,13 @@ test('user hook destinations follow native platform rules and explicit config ho
     [
       { engine: 'codex', file: '/cfg/codex/hooks.json', receiptFile: `/cfg/codex/${HOOK_RECEIPT_NAME}` },
       { engine: 'claude', file: '/cfg/claude/settings.json', receiptFile: `/cfg/claude/${HOOK_RECEIPT_NAME}` },
+      {
+        engine: 'antigravity',
+        // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+        file: '/home/a/.gemini/config/hooks.json',
+        // external-ref: the fixture names a synthetic home path to test platform-specific path handling
+        receiptFile: path.posix.join('/home/a', '.gemini', 'config', HOOK_RECEIPT_NAME),
+      },
     ],
   );
   assert.throws(
@@ -332,4 +346,58 @@ test('user hook destinations follow native platform rules and explicit config ho
     () => supportHookScopes({ platform: 'linux', home: '/home/a', env: { CODEX_HOME: 'relative' } }),
     /must be absolute/,
   );
+});
+
+test('antigravity linked installer manages named hooks in ~/.gemini/config/hooks.json while preserving unrelated entries and reporting conflicts', () => {
+  const home = path.join(scratch, 'antigravity-linked');
+  const file = path.join(home, '.gemini', 'config', 'hooks.json');
+  const receipt = path.join(home, '.gemini', 'config', receiptName);
+  const unrelated = { 'other-hook': { Stop: [{ type: 'command', command: 'echo unrelated' }] } };
+  write(file, unrelated);
+
+  const runAgy = (action) =>
+    spawnSync(process.execPath, [path.join(root, 'tools/install.mjs'), action, 'workflow', '--engine', 'antigravity'], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, PATH: '', Path: '', CODEX_HOME: '', CLAUDE_CONFIG_DIR: '' },
+      encoding: 'utf8',
+    });
+
+  success(runAgy('link'));
+  const linked = read(file);
+  assert.deepEqual(linked['other-hook'], unrelated['other-hook']);
+  const owned = linked['peer-successor'];
+  assert.ok(owned, 'peer-successor named hook group should be installed');
+  assert.deepEqual(Object.keys(owned).sort(), ['PreInvocation', 'SessionStart', 'Stop']);
+  for (const event of ['SessionStart', 'PreInvocation', 'Stop']) {
+    assert.equal(owned[event].length, 1);
+    assert.equal(owned[event][0].type, 'command');
+    assert.match(owned[event][0].command, /hook --engine antigravity$/);
+  }
+  assert.ok(fs.existsSync(receipt));
+
+  const beforeRepeat = fs.readFileSync(file, 'utf8');
+  success(runAgy('link'));
+  success(runAgy('check'));
+  assert.equal(fs.readFileSync(file, 'utf8'), beforeRepeat);
+
+  const edited = structuredClone(linked);
+  edited['peer-successor'].Stop[0].command += ' --edited';
+  write(file, edited);
+  const editedBytes = fs.readFileSync(file, 'utf8');
+  assert.equal(runAgy('check').status, 1);
+  assert.equal(runAgy('unlink').status, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), editedBytes);
+
+  fs.writeFileSync(file, beforeRepeat);
+  success(runAgy('unlink'));
+  assert.deepEqual(read(file), unrelated);
+  assert.equal(fs.existsSync(receipt), false);
+
+  const existing = { ...unrelated, 'user-managed-successor': owned };
+  write(file, existing);
+  const existingBytes = fs.readFileSync(file, 'utf8');
+  success(runAgy('link'));
+  success(runAgy('check'));
+  assert.deepEqual(read(receipt).ownedHooks, {});
+  success(runAgy('unlink'));
+  assert.equal(fs.readFileSync(file, 'utf8'), existingBytes);
 });

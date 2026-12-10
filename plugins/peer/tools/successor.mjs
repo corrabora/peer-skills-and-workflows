@@ -16,9 +16,10 @@ import {
   update,
 } from './lib/successor.mjs';
 import { readSources } from './lib/successor-instructions.mjs';
+import { ENGINES, environmentSession } from './lib/succession.mjs';
 
 const help = `Usage: node tools/successor.mjs <command> [options]
-  init --engine claude|codex --workspace <dir> --task <title>
+  init --engine ${ENGINES.join('|')} --workspace <dir> --task <title>
        [--storage auto|local|external | --run-root <existing Run records>]
        [--compactions <positive integer>] [--turns <positive integer>]
        [--session <current session id>] [--log <established root session log>]
@@ -157,12 +158,8 @@ const revisionNumber = (key) => {
   return Number(v[key]);
 };
 const caller = () => {
-  const session =
-    v.session ??
-    (v.engine === 'codex'
-      ? process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID
-      : process.env.CLAUDE_CODE_SESSION_ID);
-  if (!['claude', 'codex'].includes(v.engine) || !session)
+  const session = v.session ?? environmentSession(v.engine);
+  if (!ENGINES.includes(v.engine) || !session)
     throw new Error('supply the current --engine and --session (or its engine environment identity)');
   return { engine: v.engine, session };
 };

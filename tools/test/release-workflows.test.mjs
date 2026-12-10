@@ -34,6 +34,12 @@ function makeFixture(name) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(root, catalog), dest);
   }
+  // The synthetic hosted release and base history in these tests start at v0.1.0.
+  for (const engine of ['antigravity', 'claude']) {
+    const file = path.join(dir, `.${engine}-plugin`, 'plugin.json');
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...manifest, version: '0.1.0' }) + '\n');
+  }
   generatePluginPayload(dir);
   updateArchiveCatalogs({ sourceRoot: dir, out: sink().out });
   return dir;
@@ -368,6 +374,7 @@ test('checkReleasePr covers bootstrap, unchanged pins, rejected URL reuse with c
 });
 
 test('checkReleaseState handles present, absent, lookup-failed, matching-tag recovery and conflicting-tag outcomes', () => {
+  const sourceRoot = makeFixture('release-state');
   const expectedSha = 'a'.repeat(40);
   const otherSha = 'b'.repeat(40);
   const tagObjSha = 'c'.repeat(40);
@@ -376,7 +383,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   // 1. Present release -> clean published no-op.
   const present = sink();
   const resPresent = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: () => httpResponse(200, { tag_name: 'v0.1.0' }),
@@ -394,7 +401,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   // 2. Confirmed absent release + confirmed absent tag -> ready to publish.
   const absent = sink();
   const resAbsent = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: () => httpResponse(404, { message: 'Not Found', status: '404' }),
@@ -417,7 +424,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   ]) {
     const failed = sink();
     const resFailed = checkReleaseState({
-      sourceRoot: root,
+      sourceRoot,
       expectedSha,
       repository: repo,
       runGh: () => response,
@@ -430,7 +437,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
 
   const tagLookupFail = sink();
   const resTagFail = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: (args) => {
@@ -445,7 +452,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   // 4a. Matching lightweight tag -> same-target recovery permitted.
   const matchingLight = sink();
   const resMatchLight = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: (args) => {
@@ -466,7 +473,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   // 4b. Matching annotated tag dereferencing to expectedSha -> same-target recovery permitted.
   const matchingAnnotated = sink();
   const resMatchAnnotated = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: (args) => {
@@ -493,7 +500,7 @@ test('checkReleaseState handles present, absent, lookup-failed, matching-tag rec
   // 5. Conflicting tag pointing at another commit -> refused.
   const conflicting = sink();
   const resConflict = checkReleaseState({
-    sourceRoot: root,
+    sourceRoot,
     expectedSha,
     repository: repo,
     runGh: (args) => {
@@ -665,7 +672,7 @@ process.exit(2);
     const ghOutputFile = path.join(scratch, 'github-output.txt');
     const cliState = spawnSync(
       process.execPath,
-      [path.join(root, 'tools', 'check-release-state.mjs'), '--sha', expectedSha, '--github-output', ghOutputFile],
+      [path.join(dir, 'tools', 'check-release-state.mjs'), '--sha', expectedSha, '--github-output', ghOutputFile],
       { encoding: 'utf8' },
     );
     assert.equal(cliState.status, 0, cliState.stderr);

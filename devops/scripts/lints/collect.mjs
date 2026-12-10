@@ -18,18 +18,23 @@ import { MODULE_ROOT_DEFINITION, collectModuleRoots } from './module-root.mjs';
 import { CROSS_REPO_PATH, UNRESOLVABLE_LINK, collectExternalRefs } from './no-external-refs.mjs';
 import { PHASE_REFERENCE, PLAN_REFERENCE, collectPlanRefs } from './no-plan-refs.mjs';
 import { TRANSCRIPT_REFERENCE, collectTranscriptRefs } from './no-transcript-refs.mjs';
+import { collectFindingRefs } from './no-finding-refs.mjs';
 import { LINT_NAMES } from './names.mjs';
+
+/** An allowlist row for a lint whose rule accepts no exception. */
+export const ALLOWLIST_NOT_PERMITTED = 'allowlist-not-permitted';
 
 // Findings that mean the analysis itself did not complete; no exception may hide them.
 const INCOMPLETE = new Set([FILE_READ_ERROR, JAVASCRIPT_PARSE_ERROR, TYPESCRIPT_PARSE_ERROR, MANIFEST_PARSE_ERROR]);
 
 // A lint's facts live in four places: its name in `names.mjs`, which the
 // registry reads without loading any lint; here, under that name, its allowed
-// finding codes and its collector; `SETTINGS` in `config.mjs`, the settings its
-// configuration accepts; and `LOADS_TOOLCHAIN` in `lint.mjs`, whether it loads
-// the authoring toolchain. The table is read-only: each definition and its
-// allowed codes are frozen where they are made, so no importer can change
-// what a lint allows or how it collects.
+// finding codes and its collector; `SETTINGS` and `FIXED_EXCLUSIONS` in
+// `config.mjs`, the settings its configuration accepts and any fixed exclusion
+// list; and `LOADS_TOOLCHAIN` in `lint.mjs`, whether it loads the authoring
+// toolchain. The table is read-only: each definition and its allowed codes are
+// frozen where they are made, so no importer can change what a lint allows or
+// how it collects.
 const lintDefinition = (allowCodes, collect) => Object.freeze({ allowCodes: Object.freeze(allowCodes), collect });
 
 export const LINTS = Object.freeze({
@@ -51,6 +56,9 @@ export const LINTS = Object.freeze({
     ({ files, read, config, configPath, allowlistPath }) =>
       collectTranscriptRefs({ files, read, transcripts: config.transcripts ?? [], configPath, allowlistPath }),
   ),
+  // Finding numbers are never acceptable in authored content, so no allowlist
+  // row can waive this lint's rule; FINDING_REFERENCE stays out of allowCodes.
+  'no-finding-refs-lint': lintDefinition([], ({ files, read }) => collectFindingRefs({ files, read })),
 });
 
 /** The lints this loader can run, in registry order (defined in `names.mjs`). */
@@ -82,6 +90,18 @@ export function collectLint(lint, { files, read, repoRoot, submodules = [] }) {
   const settings = configText === undefined ? null : readLintConfig(lint, configText, configPath);
   const exceptions = allowlistText === undefined ? null : readAllowlist(allowlistText, allowlistPath);
   outcome.findings.push(...(settings?.findings ?? []), ...(exceptions?.findings ?? []));
+  // A lint whose rule accepts no exception rejects every allowlist row rather
+  // than reporting it as stale, so a row can never look like a pending waiver.
+  if (!definition.allowCodes.length)
+    exceptions?.allow.forEach((row, index) =>
+      outcome.findings.push({
+        code: ALLOWLIST_NOT_PERMITTED,
+        path: allowlistPath,
+        line: 1,
+        pointer: `/allow/${index}`,
+        message: `${lint} accepts no exceptions; remove the row for ${row.file} and fix the content instead.`,
+      }),
+    );
   if (outcome.findings.length) {
     outcome.notes.push(`${lint} not run: its configuration did not validate, so no content was examined`);
     return outcome;

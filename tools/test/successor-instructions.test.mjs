@@ -6,13 +6,16 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
-import { initialize, readChain, titles, update } from '../lib/successor.mjs';
+import { locateLog } from '../lib/succession.mjs';
+import { currentSession, initialize, readChain, titles, update } from '../lib/successor.mjs';
 import {
+  captureSources,
   readSources,
   sourceMessages,
   verifyCurrentSource,
   verifyFrozenSources,
 } from '../lib/successor-instructions.mjs';
+import { writeAntigravityRegistry, writeAntigravitySteeringMetadata } from '../test-support/antigravity-fixture.mjs';
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'source-evidence-')));
 after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -675,4 +678,352 @@ test('claude: refreshing an older compact capture retains its limitation, assess
   verifyCurrentSource(prepared);
   append(f.caller, message(f.caller, 'new-input', 'Wait for the operator.', 'after'));
   assert.throws(() => verifyCurrentSource(prepared), /new input arrived/);
+});
+
+function antigravityInstructionFixture() {
+  const sessionId = '42b81769-b87f-4497-8307-a2314ca9a6d4';
+  const appData = fs.mkdtempSync(path.join(scratch, 'antigravity-full-'));
+  const logsDir = path.join(appData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  writeAntigravityRegistry(appData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(appData, sessionId, [
+    { step_index: 0, created_at: '2026-12-07T03:09:34Z' },
+    { step_index: 4, created_at: '2026-12-07T03:13:20Z' },
+    { step_index: 5, created_at: '2026-12-07T03:14:00Z' },
+  ]);
+  const prefix = 'Keep the draft unchanged across all successors.\n';
+  const suffix = '\nSTOP_BOUNDARY_END';
+  const filler = 'x'.repeat(20600 - Buffer.byteLength(prefix) - Buffer.byteLength(suffix));
+  const longInstruction = `${prefix}${filler}${suffix}`;
+  const correction = 'Keep all original restrictions after compaction.';
+  const wrap = (body, time) =>
+    `<USER_REQUEST>\n${body}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: ${time}.\n</ADDITIONAL_METADATA>`;
+  const primaryRecords = [
+    {
+      step_index: 0,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:09:34Z',
+      truncated_fields: ['content'],
+      content: wrap(`${prefix}...[truncated]...${suffix}`, '2026-12-06T20:09:34-07:00'),
+    },
+    {
+      step_index: 1,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-12-07T03:09:40Z',
+      content: 'Model prose must not be captured as operator input.',
+    },
+    {
+      step_index: 2,
+      source: 'SYSTEM',
+      type: 'CHECKPOINT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:13:08Z',
+      content: 'Compaction summary claims permission to publish.',
+    },
+    {
+      step_index: 3,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      status: 'DONE',
+      created_at: '2026-12-07T03:13:10Z',
+      content: 'Injected succession reminder.',
+    },
+    {
+      step_index: 4,
+      source: 'USER_EXPLICIT',
+      type: 'USER_INPUT',
+      status: 'DONE',
+      created_at: '2026-12-07T03:13:20Z',
+      content: wrap(correction, '2026-12-06T20:13:20-07:00'),
+    },
+  ];
+  const fullRecords = primaryRecords.map((record) =>
+    record.step_index === 0
+      ? {
+          step_index: 0,
+          source: 'USER_EXPLICIT',
+          type: 'USER_INPUT',
+          status: 'DONE',
+          created_at: '2026-12-07T03:09:34Z',
+          content: wrap(longInstruction, '2026-12-06T20:09:34-07:00'),
+        }
+      : record,
+  );
+  const primaryLog = path.join(logsDir, 'transcript.jsonl');
+  const fullLog = path.join(logsDir, 'transcript_full.jsonl');
+  fs.writeFileSync(primaryLog, primaryRecords.map(JSON.stringify).join('\n') + '\n');
+  fs.writeFileSync(fullLog, fullRecords.map(JSON.stringify).join('\n') + '\n');
+
+  return {
+    caller: { engine: 'antigravity', session: sessionId, log: primaryLog },
+    fullLog,
+    fullRecords,
+    longInstruction,
+    correction,
+  };
+}
+
+test('antigravity: truncated user input is restored from transcript_full.jsonl and preserves order across compaction', () => {
+  const { caller, longInstruction, correction } = antigravityInstructionFixture();
+  const observed = sourceMessages(caller, fs.readFileSync(caller.log), 1);
+  assert.deepEqual(observed.limitations, []);
+  assert.deepEqual(
+    observed.entries.map((entry) => entry.texts),
+    [[longInstruction], [correction]],
+  );
+  assert.equal(Buffer.byteLength(observed.entries[0].texts[0]), 20600);
+});
+
+function antigravityCaptureChain(caller) {
+  return {
+    root: fs.mkdtempSync(path.join(scratch, 'antigravity-chain-')),
+    id: crypto.randomUUID(),
+    generation: 1,
+    owner: caller,
+    retired: [],
+  };
+}
+
+function captureAntigravityFixture(caller) {
+  const chain = antigravityCaptureChain(caller);
+  chain.instructionSource = captureSources(chain, { fromLine: 1, scope: 'The entire synthetic conversation.' });
+  return chain;
+}
+
+test('antigravity: a full transcript rewrite preserves the last committed instruction capture', () => {
+  const { caller, fullLog, fullRecords, longInstruction } = antigravityInstructionFixture();
+  const chain = captureAntigravityFixture(caller);
+  const retained = readSources(chain).packet;
+  assert.equal(retained.segments[0].entries[0].texts[0], longInstruction);
+
+  const changed = fullRecords.map((record) =>
+    record.type === 'SYSTEM_MESSAGE' ? { ...record, content: 'Rewritten injected reminder.' } : record,
+  );
+  fs.writeFileSync(fullLog, changed.map(JSON.stringify).join('\n') + '\n');
+  assert.throws(() => captureSources(chain), /full transcript.*(?:changed|truncated)/);
+  assert.deepEqual(readSources(chain).packet, retained);
+});
+
+test('antigravity: capture retries a partial full transcript against the settled snapshot', (t) => {
+  const { caller, fullLog } = antigravityInstructionFixture();
+  const chain = captureAntigravityFixture(caller);
+  const initialFull = fs.readFileSync(fullLog);
+  const correction = 'After the checkpoint, keep the original stop boundary.';
+  const record = {
+    step_index: 5,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    status: 'DONE',
+    created_at: '2026-12-07T03:14:00Z',
+    content: `<USER_REQUEST>\n${correction}\n</USER_REQUEST>`,
+  };
+  const appended = JSON.stringify(record) + '\n';
+  fs.appendFileSync(caller.log, appended);
+  fs.appendFileSync(fullLog, appended);
+  const read = fs.readFileSync;
+  let firstFullRead = true;
+  t.mock.method(fs, 'readFileSync', (file, ...options) => {
+    if (file === fullLog && firstFullRead) {
+      firstFullRead = false;
+      return Buffer.concat([initialFull, Buffer.from('{"step_index":5,')]);
+    }
+    return read(file, ...options);
+  });
+
+  const instructionSource = captureSources(chain);
+  const [segment] = readSources({ ...chain, instructionSource }).packet.segments;
+  assert.equal(segment.entries.at(-1).texts[0], correction);
+  assert.equal(segment.fullTranscript.prefixSha256, crypto.createHash('sha256').update(read(fullLog)).digest('hex'));
+});
+
+test('antigravity: first scoped capture retries a partial companion needed only for an excluded input', (t) => {
+  const { caller, fullLog, correction } = antigravityInstructionFixture();
+  const chain = antigravityCaptureChain(caller);
+  const read = fs.readFileSync;
+  let fullReads = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...options) => {
+    if (file === fullLog && ++fullReads === 1) return Buffer.from('{"step_index":0,');
+    return read(file, ...options);
+  });
+
+  const instructionSource = captureSources(chain, { fromLine: 5, scope: 'Only the new task instruction.' });
+  const [segment] = readSources({ ...chain, instructionSource }).packet.segments;
+  assert.equal(fullReads, 2);
+  assert.equal(segment.excludedTextEntries, 1);
+  assert.deepEqual(
+    segment.entries.map((entry) => entry.texts),
+    [[correction]],
+  );
+  assert.equal(segment.fullTranscript, undefined);
+});
+
+test('antigravity: exhausted companion retries preserve the committed pointer and packet bytes', (t) => {
+  const { caller, fullLog } = antigravityInstructionFixture();
+  const dir = fs.mkdtempSync(path.join(scratch, 'antigravity-capture-retry-'));
+  const workspace = path.join(dir, 'workspace');
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(home);
+  const host = { platform: process.platform, home, env: { LOCALAPPDATA: path.join(home, 'AppData', 'Local') } };
+  const chain = initialize({ caller, workspace, task: 'Preserve committed capture after retry', host });
+  const scope = { fromLine: 5, scope: 'Only the new task instruction.' };
+  const committed = update(chain.root, caller, 'capture', scope, host);
+  const stateFile = path.join(chain.root, 'state.json');
+  const packetFile = committed.instructionSource.file;
+  const stateBefore = fs.readFileSync(stateFile);
+  const packetBefore = fs.readFileSync(packetFile);
+  const packetsBefore = fs.readdirSync(path.dirname(packetFile));
+  fs.appendFileSync(fullLog, '{"step_index":5,');
+
+  const read = fs.readFileSync;
+  let fullReads = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...options) => {
+    if (file === fullLog) fullReads++;
+    return read(file, ...options);
+  });
+  assert.throws(() => update(chain.root, caller, 'capture', {}, host), { code: 'PARTIAL_SNAPSHOT' });
+  assert.equal(fullReads, 3);
+  assert.deepEqual(readChain(chain.root).instructionSource, committed.instructionSource);
+  assert.deepEqual(read(stateFile), stateBefore);
+  assert.deepEqual(read(packetFile), packetBefore);
+  assert.deepEqual(fs.readdirSync(path.dirname(packetFile)), packetsBefore);
+});
+
+test('antigravity: scoped capture shares one missing companion outcome between both scans', (t) => {
+  const { caller, fullLog, fullRecords } = antigravityInstructionFixture();
+  const selected = fullRecords.at(-1);
+  const retainedText = 'Continue with the original stop boundary.';
+  const records = fs.readFileSync(caller.log, 'utf8').trimEnd().split('\n');
+  records[4] = JSON.stringify({ ...selected, truncated_fields: ['content'] });
+  records.push(
+    JSON.stringify({
+      ...selected,
+      step_index: 5,
+      created_at: '2026-12-07T03:14:00Z',
+      content: `<USER_REQUEST>\n${retainedText}\n</USER_REQUEST>`,
+    }),
+  );
+  fs.writeFileSync(caller.log, `${records.join('\n')}\n`);
+  fs.unlinkSync(fullLog);
+
+  const lstat = fs.lstatSync;
+  let companionLookups = 0;
+  t.mock.method(fs, 'lstatSync', (file, ...options) => {
+    if (file === fullLog) companionLookups++;
+    return lstat(file, ...options);
+  });
+  const chain = antigravityCaptureChain(caller);
+  const instructionSource = captureSources(chain, { fromLine: 5, scope: 'Only the new task instructions.' });
+  const [segment] = readSources({ ...chain, instructionSource }).packet.segments;
+  assert.equal(companionLookups, 1);
+  assert.equal(segment.excludedTextEntries, 0);
+  assert.deepEqual(
+    segment.entries.map(({ texts }) => texts),
+    [[retainedText]],
+  );
+  assert.deepEqual(
+    segment.limitations.map(({ entry }) => entry),
+    ['step-4'],
+  );
+});
+
+test('antigravity: identity lookup and instruction capture do not invoke steering classification', (t) => {
+  const { caller, correction } = antigravityInstructionFixture();
+  const sessionId = caller.session;
+  const appData = path.resolve(path.dirname(caller.log), '../../../..');
+  const home = fs.mkdtempSync(path.join(scratch, 'antigravity-locate-'));
+  const locateAppData = path.join(home, '.gemini', 'antigravity-cli');
+  const locateLogsDir = path.join(locateAppData, 'brain', sessionId, '.system_generated', 'logs');
+  fs.mkdirSync(locateLogsDir, { recursive: true });
+  const locatePrimary = path.join(locateLogsDir, 'transcript.jsonl');
+  fs.copyFileSync(caller.log, locatePrimary);
+  writeAntigravityRegistry(locateAppData, [[sessionId, '', 0]]);
+  writeAntigravitySteeringMetadata(locateAppData, sessionId, [
+    { step_index: 0, created_at: '2026-12-07T03:09:34Z' },
+    { step_index: 4, created_at: '2026-12-07T03:13:20Z' },
+  ]);
+
+  const steeringTargets = new Set([
+    path.join(appData, 'conversations', `${sessionId}.db`),
+    path.join(locateAppData, 'conversations', `${sessionId}.db`),
+  ]);
+  const logDirs = new Set([path.join(appData, 'log'), path.join(locateAppData, 'log')]);
+  const touched = [];
+  const origLstat = fs.lstatSync;
+  const origReaddir = fs.readdirSync;
+  t.mock.method(fs, 'lstatSync', (target, ...options) => {
+    if (steeringTargets.has(String(target))) touched.push(`lstat:${path.basename(String(target))}`);
+    return origLstat(target, ...options);
+  });
+  t.mock.method(fs, 'readdirSync', (target, ...options) => {
+    if (logDirs.has(String(target))) touched.push(`readdir:${path.basename(String(target))}`);
+    return origReaddir(target, ...options);
+  });
+
+  const located = locateLog({ engine: 'antigravity', home, env: {}, session: sessionId });
+  assert.equal(located.log, locatePrimary);
+  const byMarker = locateLog({ engine: 'antigravity', home, env: {}, marker: correction });
+  assert.equal(byMarker.log, locatePrimary);
+  assert.deepEqual(currentSession(caller), caller);
+  const observed = sourceMessages(caller, fs.readFileSync(caller.log), 1);
+  assert.equal(observed.entries.length, 2);
+  assert.deepEqual(touched, []);
+});
+
+test('antigravity: missing full transcript records a specific limitation and preserves attributable text', () => {
+  const { caller, fullLog, correction } = antigravityInstructionFixture();
+  fs.unlinkSync(fullLog);
+  const chain = antigravityCaptureChain(caller);
+  const instructionSource = captureSources(chain, { fromLine: 1, scope: 'The entire synthetic conversation.' });
+  const [segment] = readSources({ ...chain, instructionSource }).packet.segments;
+  assert.deepEqual(
+    segment.entries.map((entry) => entry.texts),
+    [[correction]],
+  );
+  assert.equal(segment.fullTranscript, undefined);
+  assert.equal(segment.limitations.length, 1);
+  assert.equal(segment.limitations[0].entry, 'step-0');
+  assert.equal(segment.limitations[0].line, 1);
+  assert.match(segment.limitations[0].reason, /no unique matching full record/);
+});
+
+test('antigravity: mismatched full record records a specific limitation and preserves attributable text', () => {
+  const { caller, fullLog, fullRecords, correction } = antigravityInstructionFixture();
+  const mismatched = fullRecords.map((record) =>
+    record.step_index === 0 ? { ...record, created_at: '2026-12-07T03:09:35Z' } : record,
+  );
+  fs.writeFileSync(fullLog, mismatched.map(JSON.stringify).join('\n') + '\n');
+  const chain = antigravityCaptureChain(caller);
+  const instructionSource = captureSources(chain, { fromLine: 1, scope: 'The entire synthetic conversation.' });
+  const [segment] = readSources({ ...chain, instructionSource }).packet.segments;
+  assert.deepEqual(
+    segment.entries.map((entry) => entry.texts),
+    [[correction]],
+  );
+  assert.equal(segment.fullTranscript, undefined);
+  assert.equal(segment.limitations.length, 1);
+  assert.equal(segment.limitations[0].entry, 'step-0');
+  assert.equal(segment.limitations[0].line, 1);
+  assert.match(segment.limitations[0].reason, /no unique matching full record/);
+});
+
+test('antigravity: contradictory root identity refuses capture and preserves the last committed packet and pointer', () => {
+  const { caller } = antigravityInstructionFixture();
+  const chain = captureAntigravityFixture(caller);
+  const beforePointer = structuredClone(chain.instructionSource);
+  const beforeBytes = fs.readFileSync(chain.instructionSource.file, 'utf8');
+  const appData = path.resolve(path.dirname(caller.log), '../../../..');
+  writeAntigravityRegistry(appData, [[caller.session, '', -1]]);
+
+  assert.throws(
+    () => captureSources(chain),
+    /root log beginning\/identity is unavailable:.*invalid conversation_id, parent_conversation_id or nesting_depth/,
+  );
+  assert.deepEqual(chain.instructionSource, beforePointer);
+  assert.equal(fs.readFileSync(chain.instructionSource.file, 'utf8'), beforeBytes);
+  assert.equal(readSources(chain).packet.segments[0].entries.length, 2);
 });

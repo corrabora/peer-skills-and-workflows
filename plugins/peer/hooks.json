@@ -1,0 +1,22 @@
+{
+  "peer-successor": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node \"tools/successor.mjs\" hook --engine antigravity"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node \"tools/successor.mjs\" hook --engine antigravity"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node \"tools/successor.mjs\" hook --engine antigravity"
+      }
+    ]
+  }
+}

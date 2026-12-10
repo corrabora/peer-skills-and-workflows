@@ -64,7 +64,7 @@ commit gate.
 | `payload-lint-coverage` | every shipped JavaScript source is a lint target |
 | `plugin-payload` | `tools/generate-plugin.mjs --check` |
 | `package-references` | maintained links and named package paths resolve |
-| the five [house lints](house-lints.md) | `devops/scripts/lints/cli.mjs <lint>` |
+| the six [house lints](house-lints.md) | `devops/scripts/lints/cli.mjs <lint>` |
 | `tests` | `node --test` |
 
 Checks that exist only as functions are reached through

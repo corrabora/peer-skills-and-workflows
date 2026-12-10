@@ -90,6 +90,12 @@ within that scope, preserving its actual standing. Routine dispositions stay
 in the operator-guidance ledger; maintained rationale stands without it.
 Neither a glossary entry nor an ADR settles a decision or releases execution.
 
+Findings confer no authority, and their IDs stay in the run records. When
+correcting a finding, the RP states the underlying issue, solution or rationale
+in maintained documents and code, never the finding ID. When that authority must
+survive beyond the plan, or concerns the target's design, decisions, intent or
+architecture, the RP proposes recording it with record-decision as above.
+
 A phase lands as one commit. Internal iterations do not enter delivered history.
 The binding names the candidate form, from project guidance or the package
 default ([BINDING.md](BINDING.md#defaults)): usually the staged index tree on

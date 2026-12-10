@@ -309,6 +309,16 @@ conversation data is not durable decision authority. Renumbering plans does not
 justify a source-code diff or rewriting historical records. Correct affected
 stale links without importing unrelated cleanup.
 
+Review findings are transient run records and confer no authority. Maintained
+Markdown, plans, guidance and code never cite a finding by number, including in
+comments, paths and anchors. State the underlying issue, its solution, its
+rationale or a description that stands on its own instead. When the authority
+behind a change must survive across plans, or concerns the repository's design,
+decisions, intent or architecture, record it with
+[record-decision](skills/record-decision/SKILL.md). The
+[`no-finding-refs-lint`](docs/guidance/house-lints.md#no-finding-refs-lint)
+enforces the numbering rule.
+
 ## Review checklist
 
 Judge the document at its declared scope and readiness. For an overview, check
