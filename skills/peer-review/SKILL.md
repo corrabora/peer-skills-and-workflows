@@ -87,15 +87,37 @@ Resolve the companion's engine, model and effort per field in this order
    Claude/Codex fallback): fill an unsupplied model from the selected engine's
    operator-configured model in that engine's runtime configuration, and fill
    an unsupplied effort from the host's reasoning effort (or its supported
-   equivalent when labels differ).
+   equivalent when labels differ). Before launching the companion on any
+   effort branch below, resolve this skill's real directory through any
+   installation link and read
+   [Launch settings](../../workflow/ORCA.md#launch-settings) in the package two
+   directories above it; if that reference is unavailable, report it and pause
+   dependent launch work. When the host's resolved effort is `null`, an
+   unsupplied companion effort stays `null` and launches without `--effort`
+   when the companion model permits (subject to the runtime catalog check in
+   [Launch settings](../../workflow/ORCA.md#launch-settings)); otherwise ask
+   the operator. When an inherited
+   (unsupplied, host-derived) effort is unsupported by the companion model's
+   catalog, omit `--effort` if the catalog lists no supported efforts
+   (`efforts: []`, including when `effortsKnown` is `false`), or ask the
+   operator if the model lists different efforts. Explicitly supplied companion
+   efforts are never dropped and remain subject to the runtime catalog refusal.
 
 Obtain current launch settings and supported values from the runtime and engine
 configuration. If any required field (engine, model, host effort or a
-compatible equivalent) remains unresolved or incompatible, report that specific
-gap and ask the operator for the missing choice rather than guessing. Record
-requested and observed engine, model and effort; a launch mismatch or
-unobservable effective setting needs disposition before relying on the review,
-not a silent substitution or duplicate launch.
+compatible equivalent; a resolved `null` effort or an omitted `--effort`
+permitted by step 4 counts as resolved) remains unresolved or incompatible,
+report that specific gap and ask the operator for the missing choice rather
+than guessing. Record requested and observed engine, model and effort. When the companion was
+launched without `--effort` (from a `null` host effort or an inherited effort
+omitted under step 4) and the start receipt omits `effort`, record the
+effective effort as engine-chosen and not reported (never presenting `null` as
+observed): this is expected, is neither a mismatch nor a discrepancy, and needs
+no operator disposition before relying on the review. Any other unobservable
+effective setting—including an unobservable `agent` or `model`, or an
+unobservable `effort` when a specific effort was requested—or any reported
+value that conflicts with the request needs disposition before relying on the
+review, not a silent substitution or duplicate launch.
 
 Give both peers the same identifiable snapshot of the work and supporting
 sources. For work without a durable revision, save a copy or manifest with

@@ -8,7 +8,7 @@
 //        [--verbosity <value>] [--replicates <n>] (--source-tree <tree-ish> [--repo <checkout>] | --source-dir <dir>)
 //        --run-dir <dir outside every checkout> [--case <id>]... [--timeout-seconds <n>]
 //        [--executable <engine>=<path>]... [--suites-root <dir>] [--dry-run]
-//   node tests/skills/run.mjs run --suite <name> --engine antigravity --model <id> --effort <level>
+//   node tests/skills/run.mjs run --suite <name> --engine antigravity --model <id> [--effort <level>]
 //        [--replicates <n>] (--source-tree <tree-ish> [--repo <checkout>] | --source-dir <dir>)
 //        --run-dir <dir outside every checkout> [--case <id>]... [--timeout-seconds <n>]
 //        [--executable <engine>=<path>]... [--suites-root <dir>] [--dry-run]
@@ -29,8 +29,12 @@
 //
 // Standing defaults for Claude and Codex models and effort, plus replicates,
 // timeout and the retry policy, come from tests/skills/defaults.json. Opt-in
-// engines without a defaults.json entry (such as `antigravity`) require
-// explicit `--model <id>` and `--effort <level>`. `--verbosity` has no default:
+// engines without a defaults.json entry (such as `antigravity`) require an
+// explicit `--model <id>`, and `--effort <level>` unless the engine adapter
+// allows omitting it: `antigravity` does, and then runs without `--effort`,
+// which its effort-less models (such as `gemini-pro-orchestrator`) need. An
+// omitted effort is recorded as null and shown as `engine-default`.
+// `--verbosity` has no default:
 // omitted, the engine runs at its own default and the run records
 // `engine-default`; given, it is Claude Code's output style name (passed as
 // `--settings '{"outputStyle":"<value>"}'`) or Codex's `model_verbosity` level
@@ -131,10 +135,10 @@ try {
       if (!args['run-dir']) usage('--run-dir is required');
       const engineDefaults = defaults.engines[args.engine] ?? {};
       const model = args.model ?? engineDefaults.model;
-      const effort = args.effort ?? engineDefaults.effort;
+      const effort = args.effort ?? engineDefaults.effort ?? null;
       const missingOptions = [];
       if (model === undefined) missingOptions.push('--model');
-      if (effort === undefined) missingOptions.push('--effort');
+      if (effort === null && !ENGINES[args.engine].effortOptional) missingOptions.push('--effort');
       if (missingOptions.length > 0) {
         usage(
           `${missingOptions.join(' and ')} ${missingOptions.length === 1 ? 'is' : 'are'} required for ${args.engine} (no default in tests/skills/defaults.json)`,

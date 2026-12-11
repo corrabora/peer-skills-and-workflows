@@ -1,7 +1,7 @@
 // Antigravity CLI (`agy`) engine adapter for behavioral skill suites.
-// Launches `agy` in headless stream-json print mode with pinned model, effort
-// and an explicit permission profile, and normalizes its NDJSON event stream
-// (`init`, `step_update`, `result`) for deterministic trace inspection.
+// Launches `agy` in headless print mode with pinned model, optional effort
+// and an explicit permission profile, and normalizes its stream-json NDJSON
+// events (`init`, `step_update`, `result`) for deterministic trace inspection.
 
 import { parseJsonLines } from './trace-lines.mjs';
 
@@ -183,9 +183,12 @@ function normalizeToolStep(step) {
 export const antigravity = {
   name: 'antigravity',
   exampleModel: 'gemini-4-neon',
+  digitlessModels: ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon'],
+  effortlessModels: ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon'],
+  effortOptional: true,
   promptOnStdin: false,
   writesFinalReplyFile: false,
-  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   effortsSource: '`agy --help`, option --effort',
   verbosities: [],
   verbositiesSource: 'Antigravity CLI (`agy --help`) documents no verbosity override',
@@ -195,7 +198,7 @@ export const antigravity = {
     throw new Error(`verbosity '${value}' is not supported for antigravity`);
   },
   /**
-   * `agy` in headless stream-json print mode: pinned model and effort,
+   * `agy` in headless stream-json print mode: pinned model and optional effort,
    * accept-edits mode with `--sandbox` requested (the flag alone does not
    * verify terminal confinement; see tests/skills/README.md), read access to
    * the materialized source tree for workspace `.agents/skills` links, an
@@ -208,8 +211,7 @@ export const antigravity = {
         'agy',
         '--model',
         model,
-        '--effort',
-        effort,
+        ...(typeof effort === 'string' ? ['--effort', effort] : []),
         '--output-format',
         'stream-json',
         '--mode',

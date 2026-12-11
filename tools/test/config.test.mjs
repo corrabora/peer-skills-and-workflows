@@ -179,7 +179,7 @@ test('invalid configuration fails with status 1 instead of being ignored', () =>
     directive: '%YAML 1.2\n---\nroles: {}\n',
     'unknown role': 'roles:\n  reviewer: fable-high\n',
     'undefined profile': 'roles:\n  responsible-party: nowhere\n',
-    'incomplete profile': 'profiles:\n  p:\n    agent: claude\n    model: m\n',
+    'incomplete profile': 'profiles:\n  p:\n    agent: claude\n',
     'unknown section': 'engines:\n  claude: {}\n',
     'phases outside a plan file': 'phases:\n  1:\n    roles:\n      investigator: fable-high\n',
     'malformed plain start': 'profiles:\n  p:\n    agent: claude\n    model: - m\n    effort: high\n',
@@ -232,12 +232,100 @@ test('arguments are checked', () => {
 });
 
 test('operator layer parsing', () => {
-  const layer = operatorLayer(['p=codex,gpt-x,high'], ['R2=p', 'adjudicator-1=p']);
+  const layer = operatorLayer(
+    ['p=codex,gpt-x,high', 'no-effort=antigravity,gemini-pro-orchestrator'],
+    ['R2=p', 'adjudicator-1=no-effort'],
+  );
   assert.deepEqual(layer.profiles.p, { agent: 'codex', model: 'gpt-x', effort: 'high' });
+  assert.deepEqual(layer.profiles['no-effort'], {
+    agent: 'antigravity',
+    model: 'gemini-pro-orchestrator',
+    effort: null,
+  });
   assert.equal(layer['review-seats'].R2, 'p');
-  assert.equal(layer.roles['adjudicator-1'], 'p');
-  assert.throws(() => operatorLayer(['p=codex,gpt-x'], []), /name=agent,model,effort/);
+  assert.equal(layer.roles['adjudicator-1'], 'no-effort');
+  for (const bad of ['p=codex', 'p=codex,gpt-x,', 'p=codex,gpt-x,high,extra']) {
+    assert.throws(() => operatorLayer([bad], []), /name=agent,model\[,effort\]/, bad);
+  }
+  assert.throws(
+    () => operatorLayer(['p=codex,gpt-x,   '], []),
+    /needs a non-empty string 'effort' \(or omit 'effort' for models without an effort setting\)/,
+  );
   assert.throws(() => resolveConfiguration([{ name: 'x', layer: checkLayer({}, 'x') }]), /no profile is assigned/);
+});
+
+test('profiles may omit effort in YAML and --profile while explicit invalid effort values are refused', () => {
+  const repo = checkout('optional-effort', {
+    '.peer-skills-and-workflows/config.yaml': [
+      'profiles:',
+      '  agy-orch:',
+      '    agent: antigravity',
+      '    model: gemini-pro-orchestrator',
+      '  fable-high:',
+      '    agent: antigravity',
+      '    model: gemini-pro-orchestrator-neon',
+      'roles:',
+      '  responsible-party: agy-orch',
+      'review-seats:',
+      '  R1: fable-high',
+    ].join('\n'),
+  });
+  const { json, status, stderr } = resolve([
+    '--repo',
+    repo,
+    '--profile',
+    'agy-argon=antigravity,gemini-pro-orchestrator-argon',
+    '--assign',
+    'investigator=agy-argon',
+  ]);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(json.profiles['agy-orch'], {
+    agent: 'antigravity',
+    model: 'gemini-pro-orchestrator',
+    effort: null,
+    source: 'repository',
+  });
+  assert.deepEqual(json.assignments['responsible-party'], {
+    profile: 'agy-orch',
+    agent: 'antigravity',
+    model: 'gemini-pro-orchestrator',
+    effort: null,
+    assignedBy: 'repository',
+    profileFrom: 'repository',
+  });
+  assert.equal(json.assignments.R1.effort, null, 'whole-profile replacement clears inherited effort');
+  assert.equal(json.profiles['agy-argon'].effort, null);
+  assert.deepEqual(
+    [
+      json.assignments.investigator.model,
+      json.assignments.investigator.effort,
+      json.assignments.investigator.assignedBy,
+    ],
+    ['gemini-pro-orchestrator-argon', null, 'operator'],
+  );
+
+  const invalidCases = {
+    'explicit null effort':
+      'profiles:\n  p:\n    agent: antigravity\n    model: gemini-pro-orchestrator\n    effort: null\n',
+    'empty effort key': 'profiles:\n  p:\n    agent: antigravity\n    model: gemini-pro-orchestrator\n    effort:\n',
+    'empty string effort':
+      'profiles:\n  p:\n    agent: antigravity\n    model: gemini-pro-orchestrator\n    effort: ""\n',
+    'whitespace effort':
+      'profiles:\n  p:\n    agent: antigravity\n    model: gemini-pro-orchestrator\n    effort: "   "\n',
+    'non-string effort': 'profiles:\n  p:\n    agent: antigravity\n    model: gemini-pro-orchestrator\n    effort: 3\n',
+  };
+  for (const [name, text] of Object.entries(invalidCases)) {
+    const badRepo = checkout(`bad-effort-${name.replace(/\s+/g, '-')}`, {
+      '.peer-skills-and-workflows/config.yaml': text,
+    });
+    const refused = resolve(['--repo', badRepo]);
+    assert.equal(refused.status, 1, `${name}: ${refused.stdout}`);
+    assert.match(
+      refused.stderr,
+      /needs a non-empty string 'effort' \(or omit 'effort' for models without an effort setting\)/,
+      name,
+    );
+  }
 });
 
 test('inherited object names are not profiles, roles or phases unless defined', () => {

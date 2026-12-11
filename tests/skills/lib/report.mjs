@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ordinal, readJson, writeJson } from './common.mjs';
-import { ENGINE_DEFAULT_VERBOSITY } from './engines.mjs';
+import { ENGINE_DEFAULT_VERBOSITY, effortLabel } from './engines.mjs';
 import { loadSuite } from './suite.mjs';
 import { cellAttempts, resolveRunDir } from './run.mjs';
 import { CLASSIFIER_BEFORE_RECORDS } from './inspect.mjs';
@@ -333,7 +333,7 @@ export function renderReport(report) {
           .map((attempt) => `${attempt.id} ${attempt.status}${attempt.reason ? ` (${attempt.reason})` : ''}`)
           .join('; ');
         lines.push(
-          `- ${cell.cell}: **${cell.status}**; model ${cell.model} ${cell.effort}; verbosity ${cell.verbosity}; attempts: ${attempts}`,
+          `- ${cell.cell}: **${cell.status}**; model ${cell.model} ${cell.attempts.length ? effortLabel(cell.effort) : null}; verbosity ${cell.verbosity}; attempts: ${attempts}`,
         );
         if (cell.deterministic) {
           const earlier = cell.deterministic.previous.length
