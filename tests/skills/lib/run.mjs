@@ -14,6 +14,7 @@ import {
   ENGINE_DEFAULT_VERBOSITY,
   ENGINES,
   codexSessionInstruction,
+  effortLabel,
   sessionInstructionFor,
   validateSettings,
   verbosityFor,
@@ -193,8 +194,8 @@ export function planRun({
           attemptDir,
           sourceRoot,
           engine: settings.engine,
-          model,
-          effort,
+          model: settings.model,
+          effort: settings.effort,
           verbosity: verbosityRecord,
           executables,
           sessionInstruction,
@@ -363,7 +364,7 @@ export function executeRun(plan, { out = console, now = Date.now, spawn } = {}) 
     );
   for (const cell of plan.cells) {
     out.info?.(
-      `run ${cell.caseDef.id}/${plan.settings.engine}/${ordinal(cell.replicate)} (${plan.settings.model} ${plan.settings.effort}, verbosity ${plan.verbosity.requested})`,
+      `run ${cell.caseDef.id}/${plan.settings.engine}/${ordinal(cell.replicate)} (${plan.settings.model} ${effortLabel(plan.settings.effort)}, verbosity ${plan.verbosity.requested})`,
     );
     const record = runAttempt({
       attemptDir: cell.attemptDir,
@@ -462,11 +463,17 @@ export function retryCell({
   // An attempt recorded before the verbosity dimension existed ran at the engine default.
   const requestedVerbosity =
     original.verbosity === undefined || original.verbosity === ENGINE_DEFAULT_VERBOSITY ? null : original.verbosity;
+  // Every attempt records its effort, `null` included; a missing key means a
+  // damaged record, which must not be retried at the engine default.
+  if (!Object.hasOwn(original, 'effort'))
+    throw new Error(
+      `the original attempt record ${path.join(cellDir, 'attempt.json')} lacks an effort field; the record is damaged, so the retry cannot reproduce its settings`,
+    );
   const settings = validateSettings(engine, original.model, original.effort, requestedVerbosity);
   const verbosity = verbosityFor(engine, settings.verbosity);
   const sessionInstruction = sessionInstructionFor(engine, path.join(location, 'source'));
   out.info?.(
-    `retry ${cell} after ${cooldownSeconds}s cooldown (${settings.model} ${settings.effort}, verbosity ${verbosity.requested}); ${eligibility.attempts.length - 1} earlier retries`,
+    `retry ${cell} after ${cooldownSeconds}s cooldown (${settings.model} ${effortLabel(settings.effort)}, verbosity ${verbosity.requested}); ${eligibility.attempts.length - 1} earlier retries`,
   );
   sleep(cooldownSeconds * 1000);
   const record = runAttempt({

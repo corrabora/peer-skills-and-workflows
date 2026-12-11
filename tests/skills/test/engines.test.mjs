@@ -766,7 +766,7 @@ test('Antigravity settings, launch profile and session-instruction handling foll
   );
   assert.throws(
     () => validateSettings('antigravity', 'gemini-4-neon', 'minimal'),
-    /effort 'minimal' is not supported for antigravity; supported: low, medium, high, xhigh, max/,
+    /effort 'minimal' is not supported for antigravity; supported: none, low, medium, high, xhigh, max/,
   );
   assert.throws(
     () => validateSettings('antigravity', 'gemini-4-neon', 'high', 'low'),
@@ -829,6 +829,123 @@ test('Antigravity settings, launch profile and session-instruction handling foll
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Antigravity documents `none` among its efforts, lists Orchestrator models
+// whose full ids carry no digit, and runs those models only when no effort is
+// passed. Those allowances are Antigravity's own: Claude and Codex keep
+// requiring a documented effort and a digit-bearing id, and drifting aliases
+// stay refused everywhere.
+test('Antigravity accepts its digitless Orchestrator models, the none effort and an omitted effort; aliases and other engines stay refused', () => {
+  const orchestrators = ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon'];
+  for (const model of orchestrators) {
+    assert.deepEqual(validateSettings('antigravity', model, null), {
+      engine: 'antigravity',
+      model,
+      effort: null,
+      verbosity: null,
+    });
+  }
+  assert.equal(validateSettings('antigravity', 'gemini-4-neon', undefined).effort, null, 'omitted effort is null');
+  assert.deepEqual(ENGINES.antigravity.efforts, ['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.equal(validateSettings('antigravity', 'gemini-4-neon', 'none').effort, 'none');
+  // Claude models run on Antigravity under their full ids.
+  assert.deepEqual(validateSettings('antigravity', 'claude-opus-5-5', 'medium'), {
+    engine: 'antigravity',
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+    verbosity: null,
+  });
+  for (const alias of [
+    'neon',
+    'opus',
+    'fable',
+    'gemini-pro',
+    'orchestrator',
+    'gemini-pro-orchestrator-xenon',
+    'Gemini-Pro-Orchestrator',
+  ]) {
+    assert.throws(
+      () => validateSettings('antigravity', alias, null),
+      /is not a full model identifier for antigravity/,
+      alias,
+    );
+  }
+  for (const [engine, model] of [
+    ['claude', 'claude-opus-5-5'],
+    ['codex', 'gpt-6.1-sol'],
+  ]) {
+    assert.throws(
+      () => validateSettings(engine, 'gemini-pro-orchestrator', 'high'),
+      new RegExp(`model 'gemini-pro-orchestrator' is not a full model identifier for ${engine}`),
+    );
+    assert.throws(() => validateSettings(engine, model, null), new RegExp(`is not supported for ${engine}`));
+    assert.throws(() => validateSettings(engine, model, undefined), new RegExp(`is not supported for ${engine}`));
+    assert.throws(
+      () => validateSettings(engine, model, 'none'),
+      new RegExp(`effort 'none' is not supported for ${engine}`),
+    );
+  }
+
+  // An omitted effort leaves `--effort` out of the agy argv and changes nothing
+  // else. The baseline uses a model that accepts an effort, so the comparison
+  // never pairs an effort-less Orchestrator model with an effort.
+  const base = { workspace: '/w', sourceRoot: '/s', attemptDir: '/a', prompt: 'Check the draft.' };
+  const withEffort = launchFor('antigravity', { ...base, model: 'gemini-4-neon', effort: 'high' }).argv;
+  const at = withEffort.indexOf('--effort');
+  const expected = [...withEffort.slice(0, at), ...withEffort.slice(at + 2)];
+  const modelAt = expected.indexOf('--model') + 1;
+  for (const model of ['gemini-4-neon', 'gemini-pro-orchestrator']) {
+    const expectedForModel = expected.with(modelAt, model);
+    for (const effort of [null, undefined]) {
+      const argv = launchFor('antigravity', { ...base, model, effort }).argv;
+      assert.equal(argv.includes('--effort'), false, `${model} effort ${effort}`);
+      assert.deepEqual(argv, expectedForModel, `${model} effort ${effort}`);
+    }
+  }
+  const none = launchFor('antigravity', { ...base, model: 'gemini-4-neon', effort: 'none' }).argv;
+  assert.deepEqual(none.slice(none.indexOf('--effort'), none.indexOf('--effort') + 2), ['--effort', 'none']);
+});
+
+test('Antigravity declares effortlessModels separately from digitlessModels and refuses any non-null effort for Orchestrator models before launch', () => {
+  const orchestrators = ['gemini-pro-orchestrator', 'gemini-pro-orchestrator-neon', 'gemini-pro-orchestrator-argon'];
+  assert.deepEqual(ENGINES.antigravity.effortlessModels, orchestrators);
+  assert.notEqual(
+    ENGINES.antigravity.effortlessModels,
+    ENGINES.antigravity.digitlessModels,
+    'effortlessModels must be a distinct array from digitlessModels',
+  );
+  for (const model of orchestrators) {
+    for (const effort of ['high', 'none', 'bogus']) {
+      assert.throws(
+        () => validateSettings('antigravity', model, effort),
+        (error) => {
+          assert.match(error.message, /\bantigravity\b/);
+          assert.match(error.message, new RegExp(`'${model}'`));
+          assert.match(error.message, new RegExp(`'${effort}'`));
+          assert.match(error.message, /omit --effort/i);
+          assert.doesNotMatch(error.message, /\bsupported:/i);
+          return true;
+        },
+        `${model} with effort ${effort}`,
+      );
+    }
+  }
+});
+
+test('every registered engine adapter declaring effortlessModels also sets effortOptional: true', () => {
+  let checked = 0;
+  for (const [name, engine] of Object.entries(ENGINES)) {
+    if ((engine.effortlessModels ?? []).length > 0) {
+      checked += 1;
+      assert.equal(
+        engine.effortOptional,
+        true,
+        `engine adapter '${name}' declares effortlessModels and must also set effortOptional: true`,
+      );
+    }
+  }
+  assert.ok(checked > 0, 'at least one registered engine adapter exercises the effortlessModels contract');
 });
 
 test('Antigravity stream-json traces normalize tools, summaries, denials, errors and model attestation', () => {

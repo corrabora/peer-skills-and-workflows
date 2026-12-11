@@ -12,9 +12,10 @@ import path from 'node:path';
 import { antigravity } from './engine-antigravity.mjs';
 import { parseJsonLines } from './trace-lines.mjs';
 
-// A full model identifier: lower-case name with at least one digit, so that
-// aliases such as `opus` or `fable`, which drift to the latest model, are
-// refused and every attempt records the exact model it asked for.
+// A full model identifier: lower-case name paired in validateSettings with
+// either a digit or an adapter's declared `digitlessModels`, so aliases such
+// as `opus` or `fable`, which drift to the latest model, are refused and
+// every attempt records the exact model it asked for.
 const MODEL_ID = /^[a-z0-9][a-z0-9.-]*[a-z0-9]$/;
 
 /**
@@ -27,6 +28,17 @@ const CODEX_SESSION_INSTRUCTION_KEY = 'developer_instructions';
 
 /** The verbosity recorded for a run that passes none: the engine's own default. */
 export const ENGINE_DEFAULT_VERBOSITY = 'engine-default';
+
+/**
+ * The label human-readable logs and reports show for an omitted effort (null
+ * in every JSON record): no effort argument was passed, so the engine chose.
+ */
+export const ENGINE_DEFAULT_EFFORT = 'engine-default';
+
+/** The effort as logs and reports show it: the requested level, or `engine-default` when omitted. */
+export function effortLabel(effort) {
+  return effort ?? ENGINE_DEFAULT_EFFORT;
+}
 
 const sha256Hex = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
@@ -398,6 +410,18 @@ const codex = {
  * each adapter follows these contracts:
  * - `exampleModel` (required): full model identifier interpolated directly into
  *   model-validation refusal messages.
+ * - `digitlessModels` (optional): exact full model identifiers documented by
+ *   the engine without digits, admitted alongside digit-bearing `MODEL_ID`s.
+ * - `effortlessModels` (optional): exact full model identifiers that run
+ *   without an effort setting; any non-null, non-undefined effort for a listed
+ *   model is refused before launch. Kept independent of `digitlessModels` so
+ *   model-ID shape and effort support are not conflated. A non-empty list
+ *   requires `effortOptional: true` on the same adapter: listed models run
+ *   only with effort omitted, which CLI parsing and `validateSettings()` allow,
+ *   and `command()` launches without an effort flag, only under that contract.
+ * - `effortOptional` (optional): `true` means `effort` may be omitted (`null`
+ *   or `undefined`, normalized to `null`) and the adapter's `command()` omits
+ *   any effort flag; absent or `false` requires a documented effort string.
  * - `promptOnStdin` (optional): absent or `true` means the harness passes the
  *   prompt on stdin; `false` gives the adapter's `command()` responsibility for
  *   delivering the supplied `prompt`.
@@ -414,25 +438,48 @@ export function engineFor(name) {
 }
 
 /**
- * Throws unless `engine` documents `effort`, `model` is a full identifier
- * and `verbosity` is either omitted (null: the engine's default) or a value
- * the engine accepts: for Codex one of its documented levels, for Claude any
- * non-empty style name (since custom output styles are named freely), and for
- * Antigravity omitted only (`antigravity` accepts no verbosity override).
+ * Throws unless `model` is a full identifier, `effort` is permitted for that
+ * model and engine (any non-null, non-undefined effort is refused for models
+ * listed in `engine.effortlessModels`, otherwise `engine` must document
+ * `effort` or allow omitting it via `effortOptional`), and `verbosity` is
+ * either omitted (null: the engine's default) or a value the engine accepts:
+ * for Codex one of its documented levels, for Claude any non-empty style name
+ * (since custom output styles are named freely), and for Antigravity omitted
+ * only (`antigravity` accepts no verbosity override).
  */
 export function validateSettings(engineName, model, effort, verbosity = null) {
   const engine = engineFor(engineName);
-  if (typeof model !== 'string' || !MODEL_ID.test(model) || !/[0-9]/.test(model)) {
+  const isFullModel =
+    typeof model === 'string' &&
+    MODEL_ID.test(model) &&
+    (/[0-9]/.test(model) || (engine.digitlessModels ?? []).includes(model));
+  if (!isFullModel) {
     throw new Error(
       `model '${model}' is not a full model identifier for ${engineName}; give the exact model (for example '${engine.exampleModel}'), not an alias`,
     );
   }
-  if (!engine.efforts.includes(effort)) {
+  const effortGiven = effort !== null && effort !== undefined;
+  if (effortGiven && (engine.effortlessModels ?? []).includes(model)) {
+    throw new Error(
+      `effort '${effort}' cannot be used with ${engineName} model '${model}', which runs without an effort setting; omit --effort for this model`,
+    );
+  }
+  let resolvedEffort;
+  if (!effortGiven) {
+    if (!engine.effortOptional) {
+      throw new Error(
+        `effort '${effort}' is not supported for ${engineName}; supported: ${engine.efforts.join(', ')} (${engine.effortsSource})`,
+      );
+    }
+    resolvedEffort = null;
+  } else if (!engine.efforts.includes(effort)) {
     throw new Error(
       `effort '${effort}' is not supported for ${engineName}; supported: ${engine.efforts.join(', ')} (${engine.effortsSource})`,
     );
+  } else {
+    resolvedEffort = effort;
   }
-  return { engine: engineName, model, effort, verbosity: validVerbosity(engineName, verbosity) };
+  return { engine: engineName, model, effort: resolvedEffort, verbosity: validVerbosity(engineName, verbosity) };
 }
 
 /** The verbosity as validated for `engineName`: null for omitted, else the value; throws for anything the engine does not accept. */

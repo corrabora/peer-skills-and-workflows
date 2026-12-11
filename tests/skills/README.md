@@ -30,19 +30,30 @@ The header of [run.mjs](run.mjs) documents commands and options. Give a run
 directory outside every checkout; the runner refuses one inside. Omitted model
 and effort come from [defaults.json](defaults.json) for standing engines
 (`claude` and `codex`), along with the default replicate count. Opt-in
-`antigravity` has no entry in `defaults.json`: pass explicit `--model <id>` and
-`--effort <level>`, and omit `--verbosity` (`antigravity` accepts no verbosity
+`antigravity` has no entry in `defaults.json`: pass explicit `--model <id>`
+(including its digitless Orchestrator IDs `gemini-pro-orchestrator`,
+`gemini-pro-orchestrator-neon` and `gemini-pro-orchestrator-argon`), optionally
+`--effort <level>` (`none`, `low`, `medium`, `high`, `xhigh`, `max`; omitting
+`--effort` runs `agy` without `--effort`, recorded as `effort: null` in JSON
+and shown as `engine-default` in logs and Markdown reports, which effort-less
+models require), and omit `--verbosity` (`antigravity` accepts no verbosity
 override). The runner rejects missing required options, unsupported efforts and
-model aliases such as `opus` before launch, rather than substituting a model.
+model aliases such as `opus` or `neon` before launch, rather than substituting a
+model.
 
 ```sh
 # Inspect a standing-engine plan without launching or writing.
 node tests/skills/run.mjs run --suite clarify-artifact --engine claude \
   --source-tree <tree-ish> --run-dir "<run directory>" --dry-run
 
-# Inspect an opt-in Antigravity plan (explicit full model id and effort, no --verbosity).
+# Inspect an opt-in Antigravity plan (explicit full model id, optional effort, no --verbosity).
 node tests/skills/run.mjs run --suite clarify-artifact --engine antigravity \
   --model gemini-4-neon --effort medium \
+  --source-tree <tree-ish> --run-dir "<run directory>" --dry-run
+
+# Inspect an effort-less Antigravity Orchestrator plan (omit --effort).
+node tests/skills/run.mjs run --suite clarify-artifact --engine antigravity \
+  --model gemini-pro-orchestrator \
   --source-tree <tree-ish> --run-dir "<run directory>" --dry-run
 
 # Run each standing engine into the same directory.

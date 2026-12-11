@@ -45,8 +45,8 @@ paired RPs and adjudication.
 ## Configuration
 
 Worker settings are a catalog of named **worker profiles** (unrelated to a
-target's quality profiles), each naming an agent (engine), model and effort,
-plus **assignments** of each role and review seat to a profile name. Several
+target's quality profiles), each naming an agent (engine), model and optional
+effort, plus **assignments** of each role and review seat to a profile name. Several
 profiles may use one engine with different models or efforts, and every role
 and seat chooses its profile independently. The roles
 are `responsible-party`, `adjudicator-1`, `adjudicator-2` and `investigator`;
@@ -64,8 +64,10 @@ Layers, lowest precedence first:
 Each file layer may contain `profiles`, `roles` and `review-seats` sections in
 the shape of the shared defaults. A later layer replaces a same-named profile
 whole and replaces individual role or seat assignments; everything else carries
-through. Every role and seat must end assigned to a defined profile with all
-three fields, or resolution fails.
+through. Every role and seat must end assigned to a defined profile with
+`agent` and `model`, or resolution fails. A profile may omit `effort` (for
+models that accept no effort setting); omitted `effort` resolves to `effort: null`,
+while a present `effort` must be a non-empty string.
 
 Configuration files carry no version field. Unknown sections, roles, seats and
 profile fields, and values of the wrong shape, fail resolution rather than
@@ -91,7 +93,7 @@ shared defaults under the single-writer rule.
 
 At initialization, and whenever the plan, phase or an operator instruction
 changes, the PC resolves the configuration with `tools/resolve.mjs`, adding
-`--plan`, `--phase`, and operator overrides as `--profile <name>=<agent>,<model>,<effort>`
+`--plan`, `--phase`, and operator overrides as `--profile <name>=<agent>,<model>[,<effort>]`
 and `--assign <role-or-seat>=<profile>`. It records the effective result and
 which layer supplied each assignment in `state.md`, and passes each worker its
 resolved values. If the repository's local configuration cannot be read or is
@@ -100,14 +102,37 @@ defaults.
 
 ## Launch settings
 
-Launch each worker with the agent, model and effort its resolved profile names.
-If a resolved model or effort is unknown or cannot be honoured, stop and ask the
+Before launching a worker, check the resolved `(model, effort)` against Orca's
+live model catalog for that agent on the worker's execution host, using the
+live Orca guide's command form (`orca agent models --agent <id> --json`, or see
+`orca agent models --help`). Refuse and ask the operator instead of launching
+into a silent runtime fallback when the model is unlisted, when an effort is
+configured for a model whose catalog lists no supported efforts (an empty
+`efforts: []` list counts as no supported efforts even when
+`effortsKnown: false`, so a configured effort is refused and the operator is
+asked, while `effort: null` launches without `--effort`), or when the requested
+effort is not among the model's supported efforts. If the live guide documents
+no model catalog for the host, record that the pre-launch catalog check could
+not run and rely on the receipt check below; if the documented catalog command
+fails or returns no entry for the agent, stop and ask the operator.
+
+Launch each worker with the agent and model its resolved profile names, passing
+`--effort` only when the resolved profile supplies an effort; when `effort` is
+`null`, launch without `--effort` rather than passing a placeholder value. If a
+resolved model or effort is unknown or cannot be honoured, stop and ask the
 operator before launching; never launch a substitute. After launch, record the
-effective values the start receipt reports beside the requested ones. If they
-differ or cannot be observed, say so in the state and report, never present the
-requested values as observed, and do not relaunch on a different model without
-the operator. Each actual discrepancy goes to the operator for a decision on
-that case; there is no standing rule to continue or stop.
+effective values the start receipt reports beside the requested ones. When no
+effort was requested (`effort: null`, launched without `--effort`) and the
+start receipt omits `effort`, record the effective effort as engine-chosen and
+not reported (never presenting `null` as observed): this is expected, is
+neither a mismatch nor a discrepancy, and requires no operator disposition
+before relying on the worker. Otherwise, if effective values differ from the
+request or cannot be observed—including an unobservable `agent` or `model`, an
+unobservable `effort` when a specific effort was requested, or any reported
+value that conflicts with the request—say so in the state and report, never
+present the requested values as observed, and do not relaunch on a different
+model without the operator. Each actual discrepancy goes to the operator for a
+decision on that case; there is no standing rule to continue or stop.
 
 Give each worker a visible name `<role>-<engine>` from the engine it actually
 runs on, as the coordinator skill describes, so the operator can see what is
@@ -195,8 +220,13 @@ companion's questions, escalations and `worker_done` reach the host.
   `companion` added, names it `rp-companion-<engine>` from its effective
   engine, and reports those values and the companion's Task, Dispatch and
   terminal identities to the PC right after launch and in its report; the PC
-  records them in `state.md`. A discrepancy or unobservable value goes to the
-  PC before the pair relies on the companion.
+  records them in `state.md`. Under [Launch settings](#launch-settings), an
+  omitted receipt `effort` after an `effort: null` (`--effort`-omitted)
+  companion launch is recorded as engine-chosen and not reported (never as
+  observed `null`) and needs no PC disposition before the pair relies on the
+  companion; any unobservable `agent` or `model`, any unobservable `effort`
+  after a specific effort was requested, or any discrepancy goes to the PC
+  before the pair relies on the companion.
 - **Launch failure.** If Orca refuses or fails the launch, including at a
   nesting limit, the host gives the PC the exact receipt through `ask` and
   follows the live guide's recovery within existing authority. It neither

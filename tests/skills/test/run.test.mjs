@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import { RETAINED_FILES } from '../lib/attempt.mjs';
 import { manifestOf, packageRoot, readJson, sha256, writeJson } from '../lib/common.mjs';
 import { git } from '../lib/materialize.mjs';
+import { antigravity } from '../lib/engine-antigravity.mjs';
+import { reinspectRun } from '../lib/reinspect.mjs';
 import { buildReport, renderReport } from '../lib/report.mjs';
 import { describePlan, executeRun, planRun, resolveRunDir, retryCell, retryEligibility } from '../lib/run.mjs';
 import { fakeEngine, fakeExecutables, makeSource, makeSuite, temporaryDirectory } from '../test-support/fixtures.mjs';
@@ -1574,7 +1576,7 @@ test('Antigravity malformed status terminal result retains the trace, records a 
   assert.deepEqual(readJson(path.join(cell, 'attempt.json')), failed, 'original attempt record stays untouched');
 });
 
-test('Antigravity CLI dry run accepts explicit model and effort and names missing required options by name', () => {
+test('Antigravity CLI dry run requires model, allows omitted or none effort, and rejects aliases and verbosity', () => {
   const runDir = path.join(scratch, 'runs', 'cli-agy-dry');
   const base = [
     'run',
@@ -1591,15 +1593,26 @@ test('Antigravity CLI dry run accepts explicit model and effort and names missin
 
   const missingBoth = cli(base);
   assert.equal(missingBoth.status, 2);
-  assert.match(missingBoth.stderr, /--model and --effort are required for antigravity/);
-
-  const missingEffort = cli([...base, '--model', 'gemini-4-neon']);
-  assert.equal(missingEffort.status, 2);
-  assert.match(missingEffort.stderr, /--effort is required for antigravity/);
+  assert.match(missingBoth.stderr, /--model is required for antigravity/);
 
   const missingModel = cli([...base, '--effort', 'medium']);
   assert.equal(missingModel.status, 2);
   assert.match(missingModel.stderr, /--model is required for antigravity/);
+
+  const omittedEffort = cli([...base, '--model', 'gemini-pro-orchestrator', '--case', 'settled-return']);
+  assert.equal(omittedEffort.status, 0, omittedEffort.stderr);
+  const describedOmitted = JSON.parse(omittedEffort.stdout.slice(0, omittedEffort.stdout.lastIndexOf('}') + 1));
+  assert.equal(describedOmitted.engine, 'antigravity');
+  assert.equal(describedOmitted.model, 'gemini-pro-orchestrator');
+  assert.equal(describedOmitted.effort, null);
+  assert.equal(describedOmitted.attempts[0].argv.includes('--effort'), false);
+
+  const noneEffort = cli([...base, '--model', 'gemini-4-neon', '--effort', 'none', '--case', 'settled-return']);
+  assert.equal(noneEffort.status, 0, noneEffort.stderr);
+  const describedNone = JSON.parse(noneEffort.stdout.slice(0, noneEffort.stdout.lastIndexOf('}') + 1));
+  assert.equal(describedNone.effort, 'none');
+  const effortIndex = describedNone.attempts[0].argv.indexOf('--effort');
+  assert.deepEqual(describedNone.attempts[0].argv.slice(effortIndex, effortIndex + 2), ['--effort', 'none']);
 
   // Existing diagnostics for invalid supplied values remain preserved.
   const aliasModel = cli([...base, '--model', 'neon', '--effort', 'medium']);
@@ -1620,4 +1633,171 @@ test('Antigravity CLI dry run accepts explicit model and effort and names missin
   assert.equal(described.effort, 'medium');
   assert.equal(described.verbosity.requested, 'engine-default');
   assert.match(ok.stdout, /dry run: 3 attempts planned, nothing launched, nothing written/);
+});
+
+test('Antigravity null-effort end-to-end run, retry, reinspect and report keep effort null in JSON and render engine-default in text', () => {
+  const runDir = path.join(scratch, 'runs', 'antigravity-null-effort');
+  const planned = plan({
+    engine: 'antigravity',
+    model: 'gemini-pro-orchestrator',
+    effort: null,
+    runDir,
+    cases: ['draft', 'crash'],
+  });
+  const described = describePlan(planned);
+  assert.equal(described.model, 'gemini-pro-orchestrator');
+  assert.equal(described.effort, null);
+  assert.equal(described.attempts[0].argv.includes('--effort'), false);
+
+  const runLines = [];
+  const captureOut = { info: (line) => runLines.push(line), error() {} };
+  const records = executeRun(planned, { out: captureOut });
+  assert.equal(records.length, 2);
+  assert.ok(
+    runLines.some((line) => line.includes('gemini-pro-orchestrator engine-default, verbosity engine-default')),
+    runLines.join('\n'),
+  );
+  assert.ok(!runLines.some((line) => line.includes('gemini-pro-orchestrator null')), runLines.join('\n'));
+
+  const draftDir = path.join(runDir, 'attempts', 'draft', 'antigravity', '001');
+  const draftCommand = readJson(path.join(draftDir, 'command.json'));
+  assert.equal(draftCommand.requested.effort, null);
+  assert.equal(draftCommand.argv.includes('--effort'), false);
+  const draftAttempt = readJson(path.join(draftDir, 'attempt.json'));
+  assert.equal(draftAttempt.effort, null);
+  assert.equal(draftAttempt.effective.model, 'gemini-pro-orchestrator');
+
+  const retryLines = [];
+  process.env.FAKE_ENGINE_OVERRIDE = JSON.stringify({ crash: false, exit: 0, reply: 'Recovered.' });
+  let retried;
+  try {
+    retried = retryCell({
+      runDir,
+      cell: 'crash/antigravity/001',
+      cooldownSeconds: 0,
+      maxPerCell: 2,
+      executables: fakeExecutables,
+      out: { info: (line) => retryLines.push(line), error() {} },
+      sleep() {},
+    });
+  } finally {
+    delete process.env.FAKE_ENGINE_OVERRIDE;
+  }
+  assert.equal(retried.status, 'behavioral');
+  assert.equal(retried.effort, null);
+  assert.ok(
+    retryLines.some((line) => line.includes('gemini-pro-orchestrator engine-default, verbosity engine-default')),
+    retryLines.join('\n'),
+  );
+  const retryCommand = readJson(
+    path.join(runDir, 'attempts', 'crash', 'antigravity', '001', 'retry-01', 'command.json'),
+  );
+  assert.equal(retryCommand.requested.effort, null);
+  assert.equal(retryCommand.argv.includes('--effort'), false);
+
+  const reinspected = reinspectRun({ runDir, out: quiet });
+  assert.ok(reinspected.outcomes.every((outcome) => outcome.ok));
+  assert.equal(readJson(path.join(draftDir, 'attempt.json')).effort, null);
+
+  const report = buildReport({ runDir, standingEngines: ['antigravity'], replicates: 1 });
+  const draftCell = report.cases.find((c) => c.id === 'draft').engines.antigravity.cells[0];
+  assert.equal(draftCell.effort, null);
+  const markdown = renderReport(report);
+  assert.match(markdown, /model gemini-pro-orchestrator engine-default; verbosity engine-default/);
+  assert.doesNotMatch(markdown, /model gemini-pro-orchestrator null/);
+});
+
+test('retryCell refuses a damaged Antigravity attempt.json lacking an effort key', () => {
+  const runDir = path.join(scratch, 'runs', 'antigravity-missing-effort-retry');
+  executeRun(
+    plan({
+      engine: 'antigravity',
+      model: 'gemini-pro-orchestrator',
+      effort: null,
+      runDir,
+      cases: ['crash'],
+    }),
+    { out: quiet },
+  );
+
+  const cellDir = path.join(runDir, 'attempts', 'crash', 'antigravity', '001');
+  const attemptPath = path.join(cellDir, 'attempt.json');
+  const damaged = readJson(attemptPath);
+  delete damaged.effort;
+  writeJson(attemptPath, damaged);
+
+  let slept = false;
+  let spawned = false;
+  assert.throws(
+    () =>
+      retryCell({
+        runDir,
+        cell: 'crash/antigravity/001',
+        cooldownSeconds: 1,
+        maxPerCell: 2,
+        executables: fakeExecutables,
+        out: quiet,
+        sleep() {
+          slept = true;
+        },
+        spawn() {
+          spawned = true;
+          throw new Error('spawn should not be called');
+        },
+      }),
+    /attempt.*effort/i,
+  );
+  assert.equal(slept, false, 'refusal precedes cooldown sleep');
+  assert.equal(spawned, false, 'refusal precedes spawning the engine');
+  assert.equal(fs.existsSync(path.join(cellDir, 'retry-01')), false, 'no retry directory is created');
+});
+
+test('renderReport renders null effort rather than engine-default for missing cells', () => {
+  const runDir = path.join(scratch, 'runs', 'missing-cell-report');
+  executeRun(
+    plan({
+      engine: 'antigravity',
+      model: 'gemini-pro-orchestrator',
+      effort: null,
+      runDir,
+      cases: ['draft'],
+    }),
+    { out: quiet },
+  );
+  fs.mkdirSync(path.join(runDir, 'attempts', 'draft', 'antigravity', '002'), { recursive: true });
+  const report = buildReport({ runDir, standingEngines: ['antigravity'], replicates: 2 });
+  const cells = report.cases.find((c) => c.id === 'draft').engines.antigravity.cells;
+  assert.equal(cells[0].attempts.length, 1);
+  assert.equal(cells[1].status, 'missing');
+  assert.equal(cells[1].effort, null);
+  const markdown = renderReport(report);
+  assert.match(
+    markdown,
+    /- draft\/antigravity\/001: \*\*ungraded\*\*; model gemini-pro-orchestrator engine-default; verbosity engine-default;/,
+  );
+  assert.match(markdown, /- draft\/antigravity\/002: \*\*missing\*\*; model null null; verbosity null;/);
+});
+
+test('planRun hands the engine the normalized settings, so an omitted effort reaches it as null', () => {
+  const received = [];
+  const command = antigravity.command;
+  antigravity.command = (settings) => {
+    received.push({ model: settings.model, effort: settings.effort });
+    return command.call(antigravity, settings);
+  };
+  let result;
+  try {
+    result = plan({
+      engine: 'antigravity',
+      model: 'gemini-pro-orchestrator',
+      effort: undefined,
+      runDir: path.join(scratch, 'runs', 'omitted-effort-plan'),
+      cases: ['draft'],
+    });
+  } finally {
+    antigravity.command = command;
+  }
+  assert.equal(result.settings.effort, null);
+  assert.ok(!result.cells[0].plan.argv.includes('--effort'));
+  assert.deepEqual(received, [{ model: 'gemini-pro-orchestrator', effort: null }]);
 });

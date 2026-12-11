@@ -1,6 +1,7 @@
-// Worker configuration: a catalog of named profiles (agent, model, effort)
-// and assignments of roles and review seats to profile names. Layers apply in
-// increasing precedence: shared defaults, repository, plan, phase, operator.
+// Worker configuration: a catalog of named profiles (agent, model and an
+// optional effort, resolved as null when omitted) and assignments of roles
+// and review seats to profile names. Layers apply in increasing precedence:
+// shared defaults, repository, plan, phase, operator.
 // Catalogs are prototype-free dictionaries and lookups use own keys only, so a
 // name such as `constructor` is defined only when a layer defines it.
 
@@ -10,7 +11,9 @@ import { decodeUtf8, parseYaml, YamlError } from './yaml.mjs';
 
 export const ROLES = ['responsible-party', 'adjudicator-1', 'adjudicator-2', 'investigator'];
 export const SEATS = ['R1', 'R2', 'R3', 'R4'];
-const PROFILE_FIELDS = ['agent', 'model', 'effort'];
+const REQUIRED_PROFILE_FIELDS = ['agent', 'model'];
+const OPTIONAL_PROFILE_FIELDS = ['effort'];
+const PROFILE_FIELDS = [...REQUIRED_PROFILE_FIELDS, ...OPTIONAL_PROFILE_FIELDS];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** Read one UTF-8 YAML layer file; returns null when it does not exist. */
@@ -52,15 +55,28 @@ export function checkLayer(data, origin, { allowPhases = false } = {}) {
           spacesInName(name),
       );
     }
-    if (!isMapping(profile)) fail(`profile '${name}' must be a mapping of ${PROFILE_FIELDS.join(', ')}`);
+    if (!isMapping(profile)) {
+      fail(
+        `profile '${name}' must be a mapping of ${REQUIRED_PROFILE_FIELDS.join(', ')} ` +
+          `and optional ${OPTIONAL_PROFILE_FIELDS.join(', ')}`,
+      );
+    }
     for (const key of Object.keys(profile)) {
       if (!PROFILE_FIELDS.includes(key)) fail(`profile '${name}' has unknown field ${quoteShowingSpaces(key)}`);
     }
+    // A required field must be present; an optional one, once present, is held
+    // to the same rule, so an empty or null value is refused, not read as omitted.
+    // The refusal of an optional field says how to leave it out instead.
     for (const field of PROFILE_FIELDS) {
+      const optional = OPTIONAL_PROFILE_FIELDS.includes(field);
+      if (optional && !Object.hasOwn(profile, field)) continue;
       const value = own(profile, field);
-      if (typeof value !== 'string' || !value.trim()) fail(`profile '${name}' needs a non-empty string '${field}'`);
+      if (typeof value !== 'string' || !value.trim()) {
+        const omission = optional ? ` (or omit '${field}' for models without an ${field} setting)` : '';
+        fail(`profile '${name}' needs a non-empty string '${field}'${omission}`);
+      }
     }
-    layer.profiles[name] = { agent: profile.agent, model: profile.model, effort: profile.effort };
+    layer.profiles[name] = { agent: profile.agent, model: profile.model, effort: own(profile, 'effort') ?? null };
   }
   const sections = [
     ['roles', ROLES, 'review-seats', SEATS],
@@ -120,13 +136,20 @@ export function resolveConfiguration(layers) {
   return { profiles, assignments: effective };
 }
 
-/** Build the operator layer from `name=agent,model,effort` and `key=profile` strings. */
+/**
+ * Build the operator layer from `name=agent,model[,effort]` and `key=profile`
+ * strings. A profile given without effort is validated as one that omits it.
+ */
 export function operatorLayer(profileArgs, assignArgs) {
   const data = { profiles: dictionary(), roles: dictionary(), 'review-seats': dictionary() };
   for (const arg of profileArgs) {
-    const match = /^([^=]+)=([^,]+),([^,]+),([^,]+)$/.exec(arg);
-    if (!match) throw new Error(`--profile '${arg}' must be name=agent,model,effort`);
-    data.profiles[match[1]] = { agent: match[2], model: match[3], effort: match[4] };
+    const match = /^([^=]+)=([^,]+),([^,]+)(?:,([^,]+))?$/.exec(arg);
+    if (!match) throw new Error(`--profile '${arg}' must be name=agent,model[,effort]`);
+    data.profiles[match[1]] = {
+      agent: match[2],
+      model: match[3],
+      ...(match[4] === undefined ? {} : { effort: match[4] }),
+    };
   }
   for (const arg of assignArgs) {
     const match = /^([^=]+)=(.+)$/.exec(arg);

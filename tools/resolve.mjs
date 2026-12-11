@@ -5,8 +5,11 @@
 // creates nothing.
 //
 //   node tools/resolve.mjs --repo <checkout> [--run <run-id>] [--plan <name>]
-//     [--phase <id>] [--profile <name>=<agent>,<model>,<effort>]...
+//     [--phase <id>] [--profile <name>=<agent>,<model>[,<effort>]]...
 //     [--assign <role-or-seat>=<profile>]...
+//
+// A profile may omit effort; it then resolves with `effort: null`.
+// workflow/ORCA.md owns how such a worker is launched.
 //
 // Layers, lowest precedence first: this package's defaults.yaml, the
 // checkout's .peer-skills-and-workflows/config.yaml, .peer-skills-and-workflows/plans/<plan>.yaml,
@@ -29,7 +32,7 @@ import {
 
 const USAGE =
   'node tools/resolve.mjs --repo <checkout> [--run <run-id>] [--plan <name>] [--phase <id>] ' +
-  '[--profile <name>=<agent>,<model>,<effort>]... [--assign <role-or-seat>=<profile>]...';
+  '[--profile <name>=<agent>,<model>[,<effort>]]... [--assign <role-or-seat>=<profile>]...';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 let values;
